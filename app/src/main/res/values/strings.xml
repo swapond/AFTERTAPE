@@ -1,0 +1,36 @@
+<resources>
+    <string name="app_name">AFTERTAPE</string>
+    <string name="app_tagline">Memories look better imperfect.</string>
+    <string name="camera_permission_title">Camera Access Needed</string>
+    <string name="camera_permission_message">AFTERTAPE processes photos and video directly on your device. Grant camera access to begin shooting.</string>
+    <string name="camera_permission_action">Allow Camera</string>
+    <string name="camera_open_settings">Open Settings</string>
+    <string name="audio_permission_denied_notice">Mic unavailable — recording silent video</string>
+    <string name="archive_title">ARCHIVE</string>
+    <string name="archive_empty_title">No captures yet</string>
+    <string name="archive_empty_message">Photos and videos you shoot or import appear here privately on your device.</string>
+    <string name="editor_title">EDITOR</string>
+    <string name="editor_processed_notice">Applying adjustments to the processed copy. Enable Keep Originals in Settings for clean re-editing.</string>
+    <string name="settings_title">SETTINGS</string>
+    <string name="settings_privacy_summary">All image processing, storage, and preset editing happen locally on your device. No accounts, no uploads, no tracking.</string>
+    <string name="cd_shutter_photo">Capture photo</string>
+    <string name="cd_record_start">Start recording</string>
+    <string name="cd_record_stop">Stop recording</string>
+    <string name="cd_record_pause">Pause recording</string>
+    <string name="cd_record_resume">Resume recording</string>
+    <string name="cd_switch_camera">Switch camera</string>
+    <string name="cd_open_archive">Open archive gallery</string>
+    <string name="cd_open_settings">Open settings</string>
+    <string name="cd_flash_mode">Flash mode</string>
+    <string name="cd_aspect_ratio">Aspect ratio</string>
+    <string name="cd_compare_original">Hold to compare original</string>
+    <string name="cd_toggle_adjustments">Toggle film adjustments</string>
+    <string name="cd_back">Navigate back</string>
+    <string name="cd_import_media">Import from photo picker</string>
+    <string name="cd_share_media">Share media</string>
+    <string name="cd_delete_media">Delete media</string>
+    <string name="cd_favorite_media">Toggle favorite</string>
+    <string name="cd_edit_media">Open in editor</string>
+    <string name="cd_export_media">Export media</string>
+    <string name="cd_reset_all">Reset preset</string>
+</resources>
