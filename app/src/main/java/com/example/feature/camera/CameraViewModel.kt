@@ -14,10 +14,12 @@ import com.example.core.model.AdjustmentGroup
 import com.example.core.model.CameraAspectRatio
 import com.example.core.model.CaptureMode
 import com.example.core.model.CaptureState
+import com.example.core.model.ClassicAudioMode
 import com.example.core.model.EffectParameters
 import com.example.core.model.FilmPreset
 import com.example.core.model.FlashMode
 import com.example.core.model.GridMode
+import com.example.core.model.OutputQualityOption
 import com.example.core.model.TimerMode
 import com.example.core.model.VideoQualityTier
 import com.example.data.presets.BuiltInPresets
@@ -61,6 +63,9 @@ class CameraViewModel(
         onError = { message ->
             _uiState.update { it.copy(captureState = CaptureState.Error(message)) }
         },
+        onFrameTimeMs = { ms ->
+            container.performanceManager.recordFrameTimeMs(ms)
+        },
     )
 
     private val photoCaptureManager = PhotoCaptureManager(container.mediaRepository)
@@ -70,9 +75,31 @@ class CameraViewModel(
     private var settingsInitialized = false
 
     init {
-        val tier = container.thermalMonitor.recommendedQualityTier()
+        val tier = container.performanceManager.activeTier.value
         cameraController.setQualityTier(tier)
         _uiState.update { it.copy(qualityTier = tier) }
+
+        viewModelScope.launch {
+            container.performanceManager.activeTier.collect { activeTier ->
+                cameraController.setQualityTier(activeTier)
+                _uiState.update { it.copy(qualityTier = activeTier) }
+            }
+        }
+
+        viewModelScope.launch {
+            container.performanceManager.shouldSafelyStopRecording.collect { shouldStop ->
+                if (shouldStop && videoRecordingManager.isRecording) {
+                    _uiState.update {
+                        it.copy(
+                            captureState = CaptureState.Finalizing,
+                            thermalCriticalWarning = "Device temperature is critical. Recording was stopped safely to protect your clip.",
+                        )
+                    }
+                    videoRecordingManager.stopRecording()
+                    container.performanceManager.acknowledgeCriticalWarning()
+                }
+            }
+        }
 
         viewModelScope.launch {
             container.presetRepository.allPresets.collect { list ->
@@ -89,6 +116,7 @@ class CameraViewModel(
 
         viewModelScope.launch {
             container.settingsRepository.settings.collect { settings ->
+                container.performanceManager.setProfile(settings.performanceProfile)
                 _uiState.update { state ->
                     if (!settingsInitialized) {
                         settingsInitialized = true
@@ -98,21 +126,33 @@ class CameraViewModel(
                             timestampFormat = settings.defaultTimestampFormat,
                             timestampStyle = settings.defaultTimestampStyle,
                             frameStyle = settings.defaultFrameStyle,
+                            simulatedQuality = if (preset.parameters.simulatedQuality.isSimulatedLowRes) {
+                                preset.parameters.simulatedQuality
+                            } else {
+                                settings.defaultSimulatedQuality
+                            },
                         )
                         cameraController.updateEffectParameters(merged)
                         state.copy(
                             settings = settings,
                             aspectRatio = settings.defaultPhotoRatio,
                             videoQuality = settings.preferredVideoQuality,
+                            outputQuality = settings.outputQuality,
                             audioEnabled = settings.audioRecordingEnabled,
+                            classicAudioMode = settings.classicAudioMode,
                             gridMode = settings.gridMode,
                             timerMode = settings.timerMode,
+                            performanceProfile = settings.performanceProfile,
                             activePreset = preset,
                             parameters = merged,
                             settingsLoaded = true,
                         )
                     } else {
-                        state.copy(settings = settings, settingsLoaded = true)
+                        state.copy(
+                            settings = settings,
+                            performanceProfile = settings.performanceProfile,
+                            settingsLoaded = true,
+                        )
                     }
                 }
             }
@@ -121,17 +161,29 @@ class CameraViewModel(
         viewModelScope.launch {
             container.mediaRepository.mediaItems.collect { items ->
                 val latest = items.firstOrNull()
-                _uiState.update {
-                    it.copy(
-                        latestMediaUri = latest?.uri,
-                        latestMediaIsVideo = latest?.isVideo ?: false,
-                    )
+                if (latest != null) {
+                    _uiState.update {
+                        it.copy(
+                            latestMediaUri = latest.uri,
+                            latestMediaIsVideo = latest.isVideo,
+                        )
+                    }
                 }
             }
         }
 
+        // Lightweight startup thumbnail hint instead of eager full MediaStore scan.
         viewModelScope.launch {
-            container.mediaRepository.refreshMediaStore()
+            val latest = container.mediaRepository.loadLatestThumbnailHint()
+            if (latest != null) {
+                _uiState.update {
+                    if (it.latestMediaUri == null) {
+                        it.copy(latestMediaUri = latest.uri, latestMediaIsVideo = latest.isVideo)
+                    } else {
+                        it
+                    }
+                }
+            }
         }
     }
 
@@ -275,6 +327,46 @@ class CameraViewModel(
         _uiState.update { it.copy(videoQuality = next) }
     }
 
+    /**
+     * Cycles compact top-bar output resolution badge: VGA (SD) -> HD -> FHD.
+     * Decoupled from simulated camera sensor quality so e.g. MOBILE 0.3 exports cleanly at FHD.
+     */
+    fun cycleOutputQuality() {
+        val state = _uiState.value
+        if (state.isRecordingActive) return
+        container.hapticManager.tick(state.settings.hapticFeedbackEnabled)
+        val cycle = listOf(OutputQualityOption.SD, OutputQualityOption.HD, OutputQualityOption.FHD)
+        val idx = cycle.indexOf(state.outputQuality)
+        val next = cycle[(idx + 1) % cycle.size]
+        _uiState.update {
+            it.copy(
+                outputQuality = next,
+                videoQuality = when {
+                    next == OutputQualityOption.HD && it.capabilities.supportedVideoQualities.contains(VideoQualityTier.HD) -> VideoQualityTier.HD
+                    next == OutputQualityOption.FHD && it.capabilities.supportedVideoQualities.contains(VideoQualityTier.FHD) -> VideoQualityTier.FHD
+                    else -> it.videoQuality
+                },
+            )
+        }
+        viewModelScope.launch {
+            container.settingsRepository.update { it.copy(outputQuality = next) }
+        }
+        showBanner("Output: ${next.shortLabel}")
+    }
+
+    fun setClassicAudioMode(mode: ClassicAudioMode) {
+        if (_uiState.value.isRecordingActive) return
+        container.hapticManager.tick(_uiState.value.settings.hapticFeedbackEnabled)
+        _uiState.update { it.copy(classicAudioMode = mode) }
+        viewModelScope.launch {
+            container.settingsRepository.update { it.copy(classicAudioMode = mode) }
+        }
+    }
+
+    fun dismissThermalWarning() {
+        _uiState.update { it.copy(thermalCriticalWarning = null) }
+    }
+
     fun cycleGridMode() {
         val values = GridMode.entries
         val next = values[(values.indexOf(_uiState.value.gridMode) + 1) % values.size]
@@ -355,6 +447,7 @@ class CameraViewModel(
                 keepOriginal = state.settings.keepOriginalMedia,
                 exportQuality = state.settings.exportQuality,
                 qualityTier = state.qualityTier,
+                outputQuality = state.outputQuality,
             ).onSuccess { uri ->
                 _uiState.update {
                     it.copy(
@@ -386,13 +479,21 @@ class CameraViewModel(
             return
         }
 
-        val recordAudio = state.audioEnabled && audioPermissionGranted
-        if (state.audioEnabled && !audioPermissionGranted) {
+        val wantsMute = state.classicAudioMode == ClassicAudioMode.MUTE
+        val recordAudio = state.audioEnabled && audioPermissionGranted && !wantsMute
+        if (state.audioEnabled && !audioPermissionGranted && !wantsMute) {
             showBanner("Mic unavailable — recording silent video")
         }
 
         container.shutterSoundPlayer.playStartVideo(state.settings.captureSoundEnabled)
         container.hapticManager.shutter(state.settings.hapticFeedbackEnabled)
+        container.performanceManager.setRecordingActive(true)
+
+        val lockedParams = state.parameters
+        val lockedPresetId = state.activePreset.id
+        val lockedOutputQuality = state.outputQuality
+        val lockedAudioMode = state.classicAudioMode
+        val lockedAspect = state.aspectRatio
 
         videoRecordingManager.startRecording(
             videoCapture = vidCap,
@@ -416,22 +517,34 @@ class CameraViewModel(
                 }
 
                 override fun onFinalized(outputUri: Uri?, errorMessage: String?) {
+                    container.performanceManager.setRecordingActive(false)
                     if (outputUri == null) {
                         _uiState.update { it.copy(captureState = CaptureState.Ready) }
                         showBanner(errorMessage ?: "Recording failed")
                         return
                     }
+                    val needsRetroAudio = lockedAudioMode == ClassicAudioMode.RETRO_MOBILE && recordAudio
+                    val needsRetroSize = lockedOutputQuality == OutputQualityOption.RETRO_NATIVE &&
+                        lockedParams.simulatedQuality.isSimulatedLowRes
+                    val needsPostProcess = (cameraController.videoRequiresPostProcess && !lockedParams.isEffectivelyOriginal()) ||
+                        needsRetroAudio || needsRetroSize
                     viewModelScope.launch {
-                        if (cameraController.videoRequiresPostProcess && !state.parameters.isEffectivelyOriginal()) {
-                            showBanner("Applying analog grade to video…")
+                        if (needsPostProcess) {
+                            showBanner(
+                                if (needsRetroAudio) "Processing retro mobile video & audio…"
+                                else "Applying analog grade to video…",
+                            )
                             container.exportManager.exportVideo(
                                 scope = viewModelScope,
                                 sourceUri = outputUri,
-                                params = state.parameters,
-                                presetId = state.activePreset.id,
+                                params = lockedParams,
+                                presetId = lockedPresetId,
                                 trimStartMs = 0L,
                                 trimEndMs = 0L,
                                 rotationDegrees = 0,
+                                outputQuality = lockedOutputQuality,
+                                classicAudioMode = if (recordAudio) lockedAudioMode else ClassicAudioMode.ORIGINAL,
+                                aspectRatio = lockedAspect,
                             )
                             val finalState = container.exportManager.jobState.first {
                                 it is com.example.core.model.ExportJobState.Completed ||
@@ -439,7 +552,7 @@ class CameraViewModel(
                                     it is com.example.core.model.ExportJobState.Cancelled
                             }
                             if (finalState is com.example.core.model.ExportJobState.Completed) {
-                                container.mediaRepository.recordSavedVideoMeta(finalState.outputUri, state.activePreset.id)
+                                container.mediaRepository.recordSavedVideoMeta(finalState.outputUri, lockedPresetId)
                                 _uiState.update {
                                     it.copy(
                                         captureState = CaptureState.Ready,
@@ -454,7 +567,7 @@ class CameraViewModel(
                             }
                             container.exportManager.resetState()
                         } else {
-                            container.mediaRepository.recordSavedVideoMeta(outputUri, state.activePreset.id)
+                            container.mediaRepository.recordSavedVideoMeta(outputUri, lockedPresetId)
                             _uiState.update {
                                 it.copy(
                                     captureState = CaptureState.Ready,

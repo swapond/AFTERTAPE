@@ -36,10 +36,14 @@ object AspectRatioMath {
     }
 }
 
-class ThermalMonitor(context: Context) {
+class ThermalMonitor(
+    context: Context,
+    private val performanceManager: PerformanceManager? = null,
+) {
     private val powerManager = context.getSystemService(PowerManager::class.java)
 
     fun recommendedQualityTier(): AdaptiveQualityTier {
+        performanceManager?.let { return it.recommendedQualityTier() }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && powerManager != null) {
             return when (powerManager.currentThermalStatus) {
                 PowerManager.THERMAL_STATUS_NONE,

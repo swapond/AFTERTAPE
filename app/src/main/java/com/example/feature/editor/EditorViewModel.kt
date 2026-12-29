@@ -11,10 +11,12 @@ import com.example.core.graphics.OffscreenPhotoProcessor
 import com.example.core.model.AdaptiveQualityTier
 import com.example.core.model.AdjustmentGroup
 import com.example.core.model.CameraAspectRatio
+import com.example.core.model.ClassicAudioMode
 import com.example.core.model.EffectParameters
 import com.example.core.model.ExportJobState
 import com.example.core.model.ExportQualityOption
 import com.example.core.model.FilmPreset
+import com.example.core.model.OutputQualityOption
 import com.example.data.presets.BuiltInPresets
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -48,6 +50,8 @@ data class EditorUiState(
     val isLoading: Boolean = true,
     val exportState: ExportJobState = ExportJobState.Idle,
     val exportQuality: ExportQualityOption = ExportQualityOption.HIGH,
+    val outputQuality: OutputQualityOption = OutputQualityOption.FHD,
+    val classicAudioMode: ClassicAudioMode = ClassicAudioMode.ORIGINAL,
 )
 
 class EditorViewModel(
@@ -96,6 +100,8 @@ class EditorViewModel(
                         trimEndMs = durMs,
                         isLoading = false,
                         exportQuality = settings.exportQuality,
+                        outputQuality = settings.outputQuality,
+                        classicAudioMode = settings.classicAudioMode,
                         activePreset = BuiltInPresets.byId(BuiltInPresets.ORIGINAL_ID),
                         parameters = BuiltInPresets.byId(BuiltInPresets.ORIGINAL_ID).parameters,
                     )
@@ -114,6 +120,8 @@ class EditorViewModel(
                         previewBitmap = bmp,
                         isLoading = false,
                         exportQuality = settings.exportQuality,
+                        outputQuality = settings.outputQuality,
+                        classicAudioMode = settings.classicAudioMode,
                         activePreset = BuiltInPresets.byId(BuiltInPresets.ORIGINAL_ID),
                         parameters = BuiltInPresets.byId(BuiltInPresets.ORIGINAL_ID).parameters,
                     )
@@ -185,6 +193,17 @@ class EditorViewModel(
         schedulePhotoPreviewRender()
     }
 
+    fun cycleOutputQuality() {
+        val values = OutputQualityOption.entries
+        val current = _uiState.value.outputQuality
+        val next = values[(values.indexOf(current) + 1) % values.size]
+        _uiState.update { it.copy(outputQuality = next) }
+    }
+
+    fun setClassicAudioMode(mode: ClassicAudioMode) {
+        _uiState.update { it.copy(classicAudioMode = mode) }
+    }
+
     fun exportMedia() {
         val state = _uiState.value
         val src = state.effectiveSourceUri ?: return
@@ -197,6 +216,9 @@ class EditorViewModel(
                 trimStartMs = state.trimStartMs,
                 trimEndMs = state.trimEndMs,
                 rotationDegrees = state.rotationDegrees,
+                outputQuality = state.outputQuality,
+                classicAudioMode = state.classicAudioMode,
+                aspectRatio = state.cropRatio,
             )
         } else {
             viewModelScope.launch {
@@ -207,6 +229,7 @@ class EditorViewModel(
                     aspectRatio = state.cropRatio,
                     rotationDegrees = state.rotationDegrees,
                     quality = state.exportQuality,
+                    outputQuality = state.outputQuality,
                 )
             }
         }
@@ -227,13 +250,15 @@ class EditorViewModel(
         previewRenderJob = viewModelScope.launch {
             delay(50L)
             val s = _uiState.value
+            val tier = container.performanceManager.activeTier.value
             val rendered = OffscreenPhotoProcessor.processPhoto(
                 source = base,
                 params = s.parameters,
                 aspectRatio = s.cropRatio,
                 rotationDegrees = s.rotationDegrees,
-                maxLongEdgePx = 1080,
-                qualityTier = AdaptiveQualityTier.BALANCED,
+                maxLongEdgePx = if (tier == AdaptiveQualityTier.COMPATIBILITY) 720 else 1080,
+                qualityTier = tier,
+                outputQuality = OutputQualityOption.ORIGINAL_CAPTURE,
             )
             _uiState.update { it.copy(previewBitmap = rendered) }
         }

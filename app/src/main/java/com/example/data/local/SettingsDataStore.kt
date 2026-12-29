@@ -9,9 +9,13 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.core.model.AppSettings
 import com.example.core.model.CameraAspectRatio
+import com.example.core.model.ClassicAudioMode
 import com.example.core.model.ExportQualityOption
 import com.example.core.model.FrameStyle
 import com.example.core.model.GridMode
+import com.example.core.model.OutputQualityOption
+import com.example.core.model.PerformanceProfile
+import com.example.core.model.SimulatedCameraQuality
 import com.example.core.model.TimerMode
 import com.example.core.model.TimestampFormat
 import com.example.core.model.TimestampStyle
@@ -29,6 +33,7 @@ class SettingsDataStore(private val context: Context) {
         val DEFAULT_PHOTO_RATIO = stringPreferencesKey("default_photo_ratio")
         val PREFERRED_VIDEO_QUALITY = stringPreferencesKey("preferred_video_quality")
         val AUDIO_RECORDING_ENABLED = booleanPreferencesKey("audio_recording_enabled")
+        val CLASSIC_AUDIO_MODE = stringPreferencesKey("classic_audio_mode")
         val GRID_MODE = stringPreferencesKey("grid_mode")
         val TIMER_MODE = stringPreferencesKey("timer_mode")
         val DEFAULT_PRESET_ID = stringPreferencesKey("default_preset_id")
@@ -39,47 +44,40 @@ class SettingsDataStore(private val context: Context) {
         val CAPTURE_SOUND_ENABLED = booleanPreferencesKey("capture_sound_enabled")
         val KEEP_ORIGINAL_MEDIA = booleanPreferencesKey("keep_original_media")
         val EXPORT_QUALITY = stringPreferencesKey("export_quality")
+        val OUTPUT_QUALITY = stringPreferencesKey("output_quality")
+        val DEFAULT_SIMULATED_QUALITY = stringPreferencesKey("default_simulated_quality")
+        val PERFORMANCE_PROFILE = stringPreferencesKey("performance_profile")
     }
 
-    val settingsFlow: Flow<AppSettings> = context.aftertapeDataStore.data.map { prefs ->
-        AppSettings(
-            defaultPhotoRatio = prefs[Keys.DEFAULT_PHOTO_RATIO].enumOrDefault(CameraAspectRatio.RATIO_4_3),
-            preferredVideoQuality = prefs[Keys.PREFERRED_VIDEO_QUALITY].enumOrDefault(VideoQualityTier.FHD),
-            audioRecordingEnabled = prefs[Keys.AUDIO_RECORDING_ENABLED] ?: true,
-            gridMode = prefs[Keys.GRID_MODE].enumOrDefault(GridMode.OFF),
-            timerMode = prefs[Keys.TIMER_MODE].enumOrDefault(TimerMode.OFF),
-            defaultPresetId = prefs[Keys.DEFAULT_PRESET_ID] ?: BuiltInPresets.DEFAULT_ID,
-            defaultTimestampFormat = prefs[Keys.TIMESTAMP_FORMAT].enumOrDefault(TimestampFormat.NONE),
-            defaultTimestampStyle = prefs[Keys.TIMESTAMP_STYLE].enumOrDefault(TimestampStyle.CLASSIC_ORANGE),
-            defaultFrameStyle = prefs[Keys.FRAME_STYLE].enumOrDefault(FrameStyle.NONE),
-            hapticFeedbackEnabled = prefs[Keys.HAPTIC_ENABLED] ?: true,
-            captureSoundEnabled = prefs[Keys.CAPTURE_SOUND_ENABLED] ?: true,
-            keepOriginalMedia = prefs[Keys.KEEP_ORIGINAL_MEDIA] ?: false,
-            exportQuality = prefs[Keys.EXPORT_QUALITY].enumOrDefault(ExportQualityOption.HIGH),
-        )
-    }
+    private fun readSettings(prefs: Preferences): AppSettings = AppSettings(
+        defaultPhotoRatio = prefs[Keys.DEFAULT_PHOTO_RATIO].enumOrDefault(CameraAspectRatio.RATIO_4_3),
+        preferredVideoQuality = prefs[Keys.PREFERRED_VIDEO_QUALITY].enumOrDefault(VideoQualityTier.FHD),
+        audioRecordingEnabled = prefs[Keys.AUDIO_RECORDING_ENABLED] ?: true,
+        classicAudioMode = prefs[Keys.CLASSIC_AUDIO_MODE].enumOrDefault(ClassicAudioMode.ORIGINAL),
+        gridMode = prefs[Keys.GRID_MODE].enumOrDefault(GridMode.OFF),
+        timerMode = prefs[Keys.TIMER_MODE].enumOrDefault(TimerMode.OFF),
+        defaultPresetId = prefs[Keys.DEFAULT_PRESET_ID] ?: BuiltInPresets.DEFAULT_ID,
+        defaultTimestampFormat = prefs[Keys.TIMESTAMP_FORMAT].enumOrDefault(TimestampFormat.NONE),
+        defaultTimestampStyle = prefs[Keys.TIMESTAMP_STYLE].enumOrDefault(TimestampStyle.CLASSIC_ORANGE),
+        defaultFrameStyle = prefs[Keys.FRAME_STYLE].enumOrDefault(FrameStyle.NONE),
+        hapticFeedbackEnabled = prefs[Keys.HAPTIC_ENABLED] ?: true,
+        captureSoundEnabled = prefs[Keys.CAPTURE_SOUND_ENABLED] ?: true,
+        keepOriginalMedia = prefs[Keys.KEEP_ORIGINAL_MEDIA] ?: false,
+        exportQuality = prefs[Keys.EXPORT_QUALITY].enumOrDefault(ExportQualityOption.HIGH),
+        outputQuality = prefs[Keys.OUTPUT_QUALITY].enumOrDefault(OutputQualityOption.FHD),
+        defaultSimulatedQuality = prefs[Keys.DEFAULT_SIMULATED_QUALITY].enumOrDefault(SimulatedCameraQuality.ORIGINAL),
+        performanceProfile = prefs[Keys.PERFORMANCE_PROFILE].enumOrDefault(PerformanceProfile.AUTO),
+    )
+
+    val settingsFlow: Flow<AppSettings> = context.aftertapeDataStore.data.map(::readSettings)
 
     suspend fun update(transform: (AppSettings) -> AppSettings) {
         context.aftertapeDataStore.edit { prefs ->
-            val current = AppSettings(
-                defaultPhotoRatio = prefs[Keys.DEFAULT_PHOTO_RATIO].enumOrDefault(CameraAspectRatio.RATIO_4_3),
-                preferredVideoQuality = prefs[Keys.PREFERRED_VIDEO_QUALITY].enumOrDefault(VideoQualityTier.FHD),
-                audioRecordingEnabled = prefs[Keys.AUDIO_RECORDING_ENABLED] ?: true,
-                gridMode = prefs[Keys.GRID_MODE].enumOrDefault(GridMode.OFF),
-                timerMode = prefs[Keys.TIMER_MODE].enumOrDefault(TimerMode.OFF),
-                defaultPresetId = prefs[Keys.DEFAULT_PRESET_ID] ?: BuiltInPresets.DEFAULT_ID,
-                defaultTimestampFormat = prefs[Keys.TIMESTAMP_FORMAT].enumOrDefault(TimestampFormat.NONE),
-                defaultTimestampStyle = prefs[Keys.TIMESTAMP_STYLE].enumOrDefault(TimestampStyle.CLASSIC_ORANGE),
-                defaultFrameStyle = prefs[Keys.FRAME_STYLE].enumOrDefault(FrameStyle.NONE),
-                hapticFeedbackEnabled = prefs[Keys.HAPTIC_ENABLED] ?: true,
-                captureSoundEnabled = prefs[Keys.CAPTURE_SOUND_ENABLED] ?: true,
-                keepOriginalMedia = prefs[Keys.KEEP_ORIGINAL_MEDIA] ?: false,
-                exportQuality = prefs[Keys.EXPORT_QUALITY].enumOrDefault(ExportQualityOption.HIGH),
-            )
-            val updated = transform(current)
+            val updated = transform(readSettings(prefs))
             prefs[Keys.DEFAULT_PHOTO_RATIO] = updated.defaultPhotoRatio.name
             prefs[Keys.PREFERRED_VIDEO_QUALITY] = updated.preferredVideoQuality.name
             prefs[Keys.AUDIO_RECORDING_ENABLED] = updated.audioRecordingEnabled
+            prefs[Keys.CLASSIC_AUDIO_MODE] = updated.classicAudioMode.name
             prefs[Keys.GRID_MODE] = updated.gridMode.name
             prefs[Keys.TIMER_MODE] = updated.timerMode.name
             prefs[Keys.DEFAULT_PRESET_ID] = updated.defaultPresetId
@@ -90,6 +88,9 @@ class SettingsDataStore(private val context: Context) {
             prefs[Keys.CAPTURE_SOUND_ENABLED] = updated.captureSoundEnabled
             prefs[Keys.KEEP_ORIGINAL_MEDIA] = updated.keepOriginalMedia
             prefs[Keys.EXPORT_QUALITY] = updated.exportQuality.name
+            prefs[Keys.OUTPUT_QUALITY] = updated.outputQuality.name
+            prefs[Keys.DEFAULT_SIMULATED_QUALITY] = updated.defaultSimulatedQuality.name
+            prefs[Keys.PERFORMANCE_PROFILE] = updated.performanceProfile.name
         }
     }
 

@@ -49,9 +49,13 @@ import com.example.core.designsystem.HairlineChip
 import com.example.core.designsystem.HardwareDivider
 import com.example.core.designsystem.HardwareIconButton
 import com.example.core.model.CameraAspectRatio
+import com.example.core.model.ClassicAudioMode
 import com.example.core.model.ExportQualityOption
 import com.example.core.model.FrameStyle
 import com.example.core.model.GridMode
+import com.example.core.model.OutputQualityOption
+import com.example.core.model.PerformanceProfile
+import com.example.core.model.SimulatedCameraQuality
 import com.example.core.model.TimerMode
 import com.example.core.model.TimestampFormat
 import com.example.core.model.TimestampStyle
@@ -157,6 +161,13 @@ fun SettingsScreen(
                     testTag = "setting_audio_toggle",
                 )
                 ChipSettingRow(
+                    label = "CLASSIC AUDIO MODE",
+                    items = ClassicAudioMode.entries,
+                    selected = s.classicAudioMode,
+                    labelOf = { it.label },
+                    onSelect = viewModel::setClassicAudioMode,
+                )
+                ChipSettingRow(
                     label = "GRID OVERLAY",
                     items = GridMode.entries,
                     selected = s.gridMode,
@@ -170,6 +181,35 @@ fun SettingsScreen(
                     labelOf = { it.label },
                     onSelect = viewModel::setTimerMode,
                 )
+            }
+
+            // PERFORMANCE GROUP
+            SettingsGroup(title = "PERFORMANCE") {
+                ChipSettingRow(
+                    label = "ADAPTIVE PROFILE",
+                    items = PerformanceProfile.entries,
+                    selected = s.performanceProfile,
+                    labelOf = { it.label },
+                    onSelect = viewModel::setPerformanceProfile,
+                )
+                Text(
+                    text = s.performanceProfile.subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = AftertapeSecondaryText,
+                )
+                Surface(
+                    color = AftertapeSurfaceRaised,
+                    border = BorderStroke(1.dp, AftertapeBorder),
+                    shape = RoundedCornerShape(4.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = "RUNTIME: ${state.performanceStatus}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = AftertapeAccent,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    )
+                }
             }
 
             // APPEARANCE GROUP
@@ -234,7 +274,21 @@ fun SettingsScreen(
                     testTag = "setting_keep_original_toggle",
                 )
                 ChipSettingRow(
-                    label = "EXPORT QUALITY",
+                    label = "DEFAULT SIMULATED CAMERA",
+                    items = SimulatedCameraQuality.entries,
+                    selected = s.defaultSimulatedQuality,
+                    labelOf = { it.shortLabel },
+                    onSelect = viewModel::setDefaultSimulatedQuality,
+                )
+                ChipSettingRow(
+                    label = "OUTPUT RESOLUTION (DECOUPLED)",
+                    items = OutputQualityOption.entries,
+                    selected = s.outputQuality,
+                    labelOf = { it.label },
+                    onSelect = viewModel::setOutputQuality,
+                )
+                ChipSettingRow(
+                    label = "JPEG COMPRESSION QUALITY",
                     items = ExportQualityOption.entries,
                     selected = s.exportQuality,
                     labelOf = { it.label },

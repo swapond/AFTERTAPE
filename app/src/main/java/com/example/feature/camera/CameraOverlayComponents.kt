@@ -71,10 +71,13 @@ import com.example.core.designsystem.HardwareDivider
 import com.example.core.designsystem.HardwareIconButton
 import com.example.core.model.AdjustmentGroup
 import com.example.core.model.CaptureMode
+import com.example.core.model.ClassicAudioMode
 import com.example.core.model.EffectParameters
 import com.example.core.model.FilmPreset
 import com.example.core.model.FrameStyle
 import com.example.core.model.GridMode
+import com.example.core.model.PresetCollection
+import com.example.core.model.SimulatedCameraQuality
 import com.example.core.model.TimestampFormat
 import com.example.core.model.TimestampStyle
 import com.example.core.util.DateFormatter
@@ -96,78 +99,157 @@ fun FilmPresetStrip(
     onSelectPreset: (FilmPreset) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val filmTapePresets = remember(presets) {
+        presets.filter { it.isBuiltIn && it.collection == PresetCollection.FILM_TAPE }
+    }
+    val classicMobilePresets = remember(presets) {
+        presets.filter { it.collection == PresetCollection.CLASSIC_MOBILE }
+    }
+    val customPresets = remember(presets) {
+        presets.filter { !it.isBuiltIn }
+    }
+
     LazyRow(
         modifier = modifier
             .fillMaxWidth()
             .testTag("preset_strip"),
         contentPadding = PaddingValues(horizontal = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        items(presets, key = { it.id }) { preset ->
-            val selected = preset.id == activePresetId
-            val borderColor = if (selected) AftertapeAccent else AftertapeBorder
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier
-                    .width(66.dp)
-                    .testTag("preset_${preset.id}")
-                    .clip(RoundedCornerShape(4.dp))
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = ripple(color = AftertapeAccent),
-                        role = Role.RadioButton,
-                        onClick = { onSelectPreset(preset) },
-                    )
-                    .padding(vertical = 4.dp),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(width = 58.dp, height = 40.dp)
-                        .clip(RoundedCornerShape(3.dp))
-                        .border(
-                            width = if (selected) 1.5.dp else 1.dp,
-                            color = borderColor,
-                            shape = RoundedCornerShape(3.dp),
-                        )
-                        .background(
-                            Brush.linearGradient(
-                                colors = listOf(
-                                    Color(preset.swatchHighlightHex),
-                                    Color(preset.swatchPrimaryHex),
-                                    Color(preset.swatchShadowHex),
-                                ),
-                            ),
-                        ),
-                ) {
-                    Text(
-                        text = preset.code,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = AftertapePrimaryText.copy(alpha = 0.92f),
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .background(Color.Black.copy(alpha = 0.45f))
-                            .padding(horizontal = 4.dp, vertical = 1.dp),
-                    )
-                    if (!preset.isBuiltIn) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(3.dp)
-                                .size(5.dp)
-                                .clip(CircleShape)
-                                .background(AftertapeAccent),
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = preset.name.split(" ").first(),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (selected) AftertapeAccent else AftertapeSecondaryText,
-                    maxLines = 1,
+        items(filmTapePresets, key = { it.id }) { preset ->
+            PresetSwatchItem(
+                preset = preset,
+                selected = preset.id == activePresetId,
+                onSelectPreset = onSelectPreset,
+            )
+        }
+        if (classicMobilePresets.isNotEmpty()) {
+            item(key = "divider_classic_mobile") {
+                CollectionDivider(label = "MOBILE")
+            }
+            items(classicMobilePresets, key = { it.id }) { preset ->
+                PresetSwatchItem(
+                    preset = preset,
+                    selected = preset.id == activePresetId,
+                    onSelectPreset = onSelectPreset,
                 )
             }
         }
+        if (customPresets.isNotEmpty()) {
+            item(key = "divider_custom_presets") {
+                CollectionDivider(label = "SAVED")
+            }
+            items(customPresets, key = { it.id }) { preset ->
+                PresetSwatchItem(
+                    preset = preset,
+                    selected = preset.id == activePresetId,
+                    onSelectPreset = onSelectPreset,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CollectionDivider(label: String) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+        modifier = Modifier
+            .padding(horizontal = 4.dp)
+            .height(58.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .width(1.dp)
+                .height(34.dp)
+                .background(AftertapeBorder),
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = AftertapeAccent.copy(alpha = 0.85f),
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun PresetSwatchItem(
+    preset: FilmPreset,
+    selected: Boolean,
+    onSelectPreset: (FilmPreset) -> Unit,
+) {
+    val borderColor = if (selected) AftertapeAccent else AftertapeBorder
+    val shortName = remember(preset.name) {
+        if (preset.collection == PresetCollection.CLASSIC_MOBILE) {
+            preset.code
+        } else {
+            preset.name.split(" ").first()
+        }
+    }
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .width(66.dp)
+            .testTag("preset_${preset.id}")
+            .clip(RoundedCornerShape(4.dp))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = ripple(color = AftertapeAccent),
+                role = Role.RadioButton,
+                onClick = { onSelectPreset(preset) },
+            )
+            .padding(vertical = 4.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(width = 58.dp, height = 40.dp)
+                .clip(RoundedCornerShape(3.dp))
+                .border(
+                    width = if (selected) 1.5.dp else 1.dp,
+                    color = borderColor,
+                    shape = RoundedCornerShape(3.dp),
+                )
+                .background(
+                    Brush.linearGradient(
+                        colors = listOf(
+                            Color(preset.swatchHighlightHex),
+                            Color(preset.swatchPrimaryHex),
+                            Color(preset.swatchShadowHex),
+                        ),
+                    ),
+                ),
+        ) {
+            Text(
+                text = preset.code,
+                style = MaterialTheme.typography.labelSmall,
+                color = AftertapePrimaryText.copy(alpha = 0.92f),
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .background(Color.Black.copy(alpha = 0.45f))
+                    .padding(horizontal = 4.dp, vertical = 1.dp),
+            )
+            if (!preset.isBuiltIn) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(3.dp)
+                        .size(5.dp)
+                        .clip(CircleShape)
+                        .background(AftertapeAccent),
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = shortName,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (selected) AftertapeAccent else AftertapeSecondaryText,
+            maxLines = 1,
+        )
     }
 }
 
@@ -236,12 +318,17 @@ fun ViewfinderGuideOverlay(
     focusPoint: Offset?,
     isRecording: Boolean,
     showShutterFlash: Boolean,
+    reducedAnimations: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
-    val flashAlpha by animateFloatAsState(
-        targetValue = if (showShutterFlash) 0.55f else 0f,
-        label = "shutterFlash",
-    )
+    val flashAlpha = if (reducedAnimations) {
+        if (showShutterFlash) 0.45f else 0f
+    } else {
+        animateFloatAsState(
+            targetValue = if (showShutterFlash) 0.55f else 0f,
+            label = "shutterFlash",
+        ).value
+    }
     Box(modifier = modifier.fillMaxSize()) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             // Grid overlay
@@ -314,10 +401,13 @@ fun ViewfinderGuideOverlay(
             }
         }
 
-        // Optional vintage timestamp preview (only visible when explicitly toggled on)
+        // Optional vintage timestamp preview (memoized per minute)
         if (params.timestampFormat != TimestampFormat.NONE) {
-            val dateText = DateFormatter.formatTimestamp(params.timestampFormat, params.customTimestampText)
-            val display = if (params.timestampStyle == TimestampStyle.VHS_TECHNICAL) "SP  $dateText" else dateText
+            val currentMinute = System.currentTimeMillis() / 60_000L
+            val display = remember(params.timestampFormat, params.customTimestampText, params.timestampStyle, currentMinute) {
+                val dateText = DateFormatter.formatTimestamp(params.timestampFormat, params.customTimestampText)
+                if (params.timestampStyle == TimestampStyle.VHS_TECHNICAL) "SP  $dateText" else dateText
+            }
             val color = when (params.timestampStyle) {
                 TimestampStyle.CLASSIC_ORANGE -> AftertapeDateOrange
                 TimestampStyle.CAMCORDER_WHITE -> AftertapePrimaryText
@@ -385,6 +475,8 @@ fun AnalogAdjustmentSheet(
     onSaveCustomPreset: (String) -> Unit,
     onRenameCustomPreset: (String, String) -> Unit,
     onDeleteCustomPreset: (String) -> Unit,
+    classicAudioMode: ClassicAudioMode = ClassicAudioMode.ORIGINAL,
+    onSelectAudioMode: (ClassicAudioMode) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var showSaveDialog by remember { mutableStateOf(false) }
@@ -464,20 +556,18 @@ fun AnalogAdjustmentSheet(
                     }
                 }
 
-                // Group tabs: COLOR / TEXTURE / OPTICS / TAPE
-                Row(
+                // Group tabs: COLOR / TEXTURE / OPTICS / TAPE / MOBILE
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp),
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
-                    AdjustmentGroup.entries.forEach { group ->
+                    items(AdjustmentGroup.entries, key = { it.name }) { group ->
                         HairlineChip(
                             label = group.label,
                             selected = selectedGroup == group,
                             onClick = { onSelectGroup(group) },
                             testTag = "adj_group_${group.name.lowercase()}",
-                            modifier = Modifier.weight(1f),
                         )
                     }
                 }
@@ -596,6 +686,64 @@ fun AnalogAdjustmentSheet(
                                 selected = parameters.showRecIndicator,
                                 onClick = { onUpdateParams { it.copy(showRecIndicator = !it.showRecIndicator) } },
                             )
+                        }
+                        AdjustmentGroup.MOBILE -> {
+                            Text("SIMULATED CAMERA QUALITY", style = MaterialTheme.typography.labelSmall, color = AftertapeSecondaryText)
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                items(SimulatedCameraQuality.entries, key = { it.name }) { q ->
+                                    HairlineChip(
+                                        label = q.shortLabel,
+                                        selected = parameters.simulatedQuality == q,
+                                        onClick = { onUpdateParams { it.copy(simulatedQuality = q) } },
+                                        testTag = "sim_quality_${q.name.lowercase()}",
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(4.dp))
+                            AnalogSliderRow("JPEG BLOCKS", parameters.jpegArtifacts, 0f..1f,
+                                { v -> onUpdateParams { it.copy(jpegArtifacts = v) } },
+                                { onUpdateParams { it.copy(jpegArtifacts = activePreset.parameters.jpegArtifacts) } })
+                            AnalogSliderRow("BANDING", parameters.colorBanding, 0f..1f,
+                                { v -> onUpdateParams { it.copy(colorBanding = v) } },
+                                { onUpdateParams { it.copy(colorBanding = activePreset.parameters.colorBanding) } })
+                            AnalogSliderRow("OVERSHARPEN", parameters.oversharpen, 0f..1f,
+                                { v -> onUpdateParams { it.copy(oversharpen = v) } },
+                                { onUpdateParams { it.copy(oversharpen = activePreset.parameters.oversharpen) } })
+                            AnalogSliderRow("CHROMA BLEED", parameters.chromaBleed, 0f..1f,
+                                { v -> onUpdateParams { it.copy(chromaBleed = v) } },
+                                { onUpdateParams { it.copy(chromaBleed = activePreset.parameters.chromaBleed) } })
+                            AnalogSliderRow("PURPLE FRINGE", parameters.purpleFringing, 0f..1f,
+                                { v -> onUpdateParams { it.copy(purpleFringing = v) } },
+                                { onUpdateParams { it.copy(purpleFringing = activePreset.parameters.purpleFringing) } })
+                            AnalogSliderRow("LOW-LT NOISE", parameters.lowLightNoise, 0f..1f,
+                                { v -> onUpdateParams { it.copy(lowLightNoise = v) } },
+                                { onUpdateParams { it.copy(lowLightNoise = activePreset.parameters.lowLightNoise) } })
+
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text("SIMULATED VIDEO FPS", style = MaterialTheme.typography.labelSmall, color = AftertapeSecondaryText)
+                            val fpsOptions = remember { listOf(0, 10, 15, 20) }
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                items(fpsOptions, key = { it }) { fps ->
+                                    HairlineChip(
+                                        label = if (fps == 0) "NATIVE" else "$fps FPS",
+                                        selected = parameters.simulatedFps == fps,
+                                        onClick = { onUpdateParams { it.copy(simulatedFps = fps) } },
+                                        testTag = "sim_fps_$fps",
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text("CLASSIC AUDIO MODE", style = MaterialTheme.typography.labelSmall, color = AftertapeSecondaryText)
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                items(ClassicAudioMode.entries, key = { it.name }) { mode ->
+                                    HairlineChip(
+                                        label = mode.label,
+                                        selected = classicAudioMode == mode,
+                                        onClick = { onSelectAudioMode(mode) },
+                                        testTag = "audio_mode_${mode.name.lowercase()}",
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -727,10 +875,12 @@ fun AnalogSliderRow(
             ),
             modifier = Modifier.weight(1f),
         )
-        val displayVal = if (range.start < 0f) {
-            String.format(Locale.US, "%+.0f", value * 100f)
-        } else {
-            String.format(Locale.US, "%.0f", value * 100f)
+        val displayVal = remember(value, range.start) {
+            if (range.start < 0f) {
+                String.format(Locale.US, "%+.0f", value * 100f)
+            } else {
+                String.format(Locale.US, "%.0f", value * 100f)
+            }
         }
         Text(
             text = displayVal,

@@ -12,6 +12,7 @@ import com.example.core.model.AdaptiveQualityTier
 import com.example.core.model.CameraAspectRatio
 import com.example.core.model.EffectParameters
 import com.example.core.model.ExportQualityOption
+import com.example.core.model.OutputQualityOption
 import com.example.data.repository.MediaRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -38,6 +39,7 @@ class PhotoCaptureManager(
         keepOriginal: Boolean,
         exportQuality: ExportQualityOption,
         qualityTier: AdaptiveQualityTier,
+        outputQuality: OutputQualityOption = OutputQualityOption.ORIGINAL_CAPTURE,
     ): Result<Uri> = runCatching {
         val raw = takePhotoBytes(imageCapture, captureExecutor)
         val processed = withContext(Dispatchers.Default) {
@@ -56,6 +58,7 @@ class PhotoCaptureManager(
                 rotationDegrees = 0,
                 maxLongEdgePx = exportQuality.maxLongEdgePx,
                 qualityTier = qualityTier,
+                outputQuality = outputQuality,
             )
             if (oriented !== decoded && oriented !== graded) oriented.recycle()
             if (decoded !== graded) decoded.recycle()

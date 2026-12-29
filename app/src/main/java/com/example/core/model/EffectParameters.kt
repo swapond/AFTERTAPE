@@ -7,6 +7,43 @@ enum class AdjustmentGroup(val label: String) {
     TEXTURE("TEXTURE"),
     OPTICS("OPTICS"),
     TAPE("TAPE"),
+    MOBILE("MOBILE"),
+}
+
+enum class SimulatedCameraQuality(
+    val label: String,
+    val shortLabel: String,
+    val longEdgePx: Int,
+    val shortEdgePx: Int,
+) {
+    ORIGINAL("ORIG", "ORIG", 0, 0),
+    MP_2_0("2 MP", "2MP", 1600, 1200),
+    MP_1_3("1.3 MP", "1.3", 1280, 960),
+    MP_0_3_VGA("0.3 MP / VGA", "VGA", 640, 480),
+    MP_0_1_VIDEO("0.1 MP / QVGA", "QVGA", 320, 240),
+    MP_0_1_QCIF("QCIF 176×144", "QCIF", 176, 144),
+    ;
+
+    val isSimulatedLowRes: Boolean get() = longEdgePx > 0
+
+    /** Compute internal retro framebuffer size preserving orientation and aspect ratio. */
+    fun computeInternalSize(srcW: Int, srcH: Int): Pair<Int, Int> {
+        if (!isSimulatedLowRes || srcW <= 0 || srcH <= 0) return srcW.coerceAtLeast(1) to srcH.coerceAtLeast(1)
+        val isPortrait = srcH > srcW
+        val aspect = if (isPortrait) srcH.toFloat() / srcW.toFloat() else srcW.toFloat() / srcH.toFloat()
+        val shortPx = shortEdgePx.coerceAtLeast(64)
+        val longPx = (shortPx * aspect).toInt().coerceIn(shortPx, longEdgePx.coerceAtLeast(shortPx))
+        val outW = if (isPortrait) shortPx else longPx
+        val outH = if (isPortrait) longPx else shortPx
+        // Keep even dimensions for broad GLES/MediaCodec compatibility
+        return ((outW + 1) and 1.inv()).coerceAtLeast(64) to ((outH + 1) and 1.inv()).coerceAtLeast(64)
+    }
+}
+
+enum class ClassicAudioMode(val label: String) {
+    ORIGINAL("ORIGINAL"),
+    RETRO_MOBILE("RETRO"),
+    MUTE("MUTE"),
 }
 
 enum class TimestampFormat(val label: String, val pattern: String?) {
@@ -35,7 +72,7 @@ enum class FrameStyle(val label: String) {
 }
 
 /**
- * Unified immutable analog effect model shared across live CameraX preview,
+ * Unified immutable analog & classic mobile effect model shared across live CameraX preview,
  * offscreen EGL photo processing, and Media3 Transformer video export.
  */
 data class EffectParameters(
@@ -65,6 +102,15 @@ data class EffectParameters(
     val tapeDistortion: Float = 0.0f,    // 0..1 chroma bleed, scanlines, tracking jitter
     val flicker: Float = 0.0f,           // 0..1 subtle exposure flicker & gate weave
     val lightLeak: Float = 0.0f,         // 0..1 subtle corner warm/magenta leak
+    // CLASSIC MOBILE DIGITAL SENSOR
+    val simulatedQuality: SimulatedCameraQuality = SimulatedCameraQuality.ORIGINAL,
+    val jpegArtifacts: Float = 0.0f,     // 0..1 DCT block/macroblock compression look
+    val colorBanding: Float = 0.0f,      // 0..1 mild limited-bit-depth posterization
+    val oversharpen: Float = 0.0f,       // 0..1 early-digital edge halo sharpening
+    val chromaBleed: Float = 0.0f,       // 0..1 4:2:0/4:1:1 horizontal color smear
+    val purpleFringing: Float = 0.0f,    // 0..1 highlight-edge violet lens fringe
+    val lowLightNoise: Float = 0.0f,     // 0..1 green/magenta shadow chroma blotch noise
+    val simulatedFps: Int = 0,           // 0 = native, else 10 / 15 / 20 FPS cadence hold
     // OVERLAYS (burned into media only when explicitly enabled)
     val timestampFormat: TimestampFormat = TimestampFormat.NONE,
     val timestampStyle: TimestampStyle = TimestampStyle.CLASSIC_ORANGE,
@@ -72,6 +118,16 @@ data class EffectParameters(
     val showRecIndicator: Boolean = false,
     val frameStyle: FrameStyle = FrameStyle.NONE,
 ) {
+    fun hasClassicMobileEffects(): Boolean =
+        simulatedQuality.isSimulatedLowRes ||
+            jpegArtifacts > 0.001f ||
+            colorBanding > 0.001f ||
+            oversharpen > 0.001f ||
+            chromaBleed > 0.001f ||
+            purpleFringing > 0.001f ||
+            lowLightNoise > 0.001f ||
+            simulatedFps > 0
+
     fun isEffectivelyOriginal(): Boolean {
         if (intensity <= 0.001f) return true
         return fade == 0f &&
@@ -94,6 +150,7 @@ data class EffectParameters(
             tapeDistortion == 0f &&
             flicker == 0f &&
             lightLeak == 0f &&
+            !hasClassicMobileEffects() &&
             timestampFormat == TimestampFormat.NONE &&
             frameStyle == FrameStyle.NONE &&
             !showRecIndicator
@@ -108,7 +165,8 @@ data class EffectParameters(
             grainAmount > 0f || analogNoise > 0f ||
             bloom > 0f || halation > 0f || softness > 0f ||
             vignette > 0f || chromaticAberration > 0f ||
-            tapeDistortion > 0f || flicker > 0f || lightLeak > 0f
+            tapeDistortion > 0f || flicker > 0f || lightLeak > 0f ||
+            hasClassicMobileEffects()
     }
 
     fun clamped(): EffectParameters = copy(
@@ -134,6 +192,16 @@ data class EffectParameters(
         tapeDistortion = tapeDistortion.coerceIn(0f, 1f),
         flicker = flicker.coerceIn(0f, 1f),
         lightLeak = lightLeak.coerceIn(0f, 1f),
+        jpegArtifacts = jpegArtifacts.coerceIn(0f, 1f),
+        colorBanding = colorBanding.coerceIn(0f, 1f),
+        oversharpen = oversharpen.coerceIn(0f, 1f),
+        chromaBleed = chromaBleed.coerceIn(0f, 1f),
+        purpleFringing = purpleFringing.coerceIn(0f, 1f),
+        lowLightNoise = lowLightNoise.coerceIn(0f, 1f),
+        simulatedFps = when (simulatedFps) {
+            10, 15, 20 -> simulatedFps
+            else -> 0
+        },
     )
 
     fun toJsonString(): String = JSONObject().apply {
@@ -159,6 +227,14 @@ data class EffectParameters(
         put("tapeDistortion", tapeDistortion.toDouble())
         put("flicker", flicker.toDouble())
         put("lightLeak", lightLeak.toDouble())
+        put("simulatedQuality", simulatedQuality.name)
+        put("jpegArtifacts", jpegArtifacts.toDouble())
+        put("colorBanding", colorBanding.toDouble())
+        put("oversharpen", oversharpen.toDouble())
+        put("chromaBleed", chromaBleed.toDouble())
+        put("purpleFringing", purpleFringing.toDouble())
+        put("lowLightNoise", lowLightNoise.toDouble())
+        put("simulatedFps", simulatedFps)
         put("timestampFormat", timestampFormat.name)
         put("timestampStyle", timestampStyle.name)
         put("customTimestampText", customTimestampText)
@@ -194,6 +270,16 @@ data class EffectParameters(
                 tapeDistortion = obj.optDouble("tapeDistortion", 0.0).toFloat(),
                 flicker = obj.optDouble("flicker", 0.0).toFloat(),
                 lightLeak = obj.optDouble("lightLeak", 0.0).toFloat(),
+                simulatedQuality = runCatching {
+                    SimulatedCameraQuality.valueOf(obj.optString("simulatedQuality", SimulatedCameraQuality.ORIGINAL.name))
+                }.getOrDefault(SimulatedCameraQuality.ORIGINAL),
+                jpegArtifacts = obj.optDouble("jpegArtifacts", 0.0).toFloat(),
+                colorBanding = obj.optDouble("colorBanding", 0.0).toFloat(),
+                oversharpen = obj.optDouble("oversharpen", 0.0).toFloat(),
+                chromaBleed = obj.optDouble("chromaBleed", 0.0).toFloat(),
+                purpleFringing = obj.optDouble("purpleFringing", 0.0).toFloat(),
+                lowLightNoise = obj.optDouble("lowLightNoise", 0.0).toFloat(),
+                simulatedFps = obj.optInt("simulatedFps", 0),
                 timestampFormat = runCatching {
                     TimestampFormat.valueOf(obj.optString("timestampFormat", TimestampFormat.NONE.name))
                 }.getOrDefault(TimestampFormat.NONE),

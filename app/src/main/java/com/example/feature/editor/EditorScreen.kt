@@ -300,6 +300,14 @@ fun EditorScreen(
                         testTag = "editor_crop_button",
                     )
                 }
+                TechnicalBadge(
+                    text = state.outputQuality.shortLabel,
+                    accent = state.outputQuality == com.example.core.model.OutputQualityOption.RETRO_NATIVE ||
+                        state.outputQuality == com.example.core.model.OutputQualityOption.SD,
+                    onClick = viewModel::cycleOutputQuality,
+                    testTag = "editor_output_quality_button",
+                    contentDesc = "Export output resolution ${state.outputQuality.label}",
+                )
                 HardwareIconButton(
                     icon = Icons.AutoMirrored.Outlined.RotateRight,
                     contentDescription = "Rotate 90 degrees",
@@ -369,6 +377,8 @@ fun EditorScreen(
             onSaveCustomPreset = {},
             onRenameCustomPreset = { _, _ -> },
             onDeleteCustomPreset = {},
+            classicAudioMode = state.classicAudioMode,
+            onSelectAudioMode = viewModel::setClassicAudioMode,
         )
     }
 

@@ -1,5 +1,10 @@
 package com.example.core.model
 
+enum class PresetCollection(val label: String) {
+    FILM_TAPE("FILM"),
+    CLASSIC_MOBILE("MOBILE"),
+}
+
 data class FilmPreset(
     val id: String,
     val name: String,
@@ -11,4 +16,5 @@ data class FilmPreset(
     val swatchPrimaryHex: Long = 0xFF54584C,
     val swatchShadowHex: Long = 0xFF1F221C,
     val swatchHighlightHex: Long = 0xFFD8C6A2,
+    val collection: PresetCollection = PresetCollection.FILM_TAPE,
 )

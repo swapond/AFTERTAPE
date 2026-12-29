@@ -6,10 +6,14 @@ import androidx.lifecycle.viewModelScope
 import com.example.core.AppContainer
 import com.example.core.model.AppSettings
 import com.example.core.model.CameraAspectRatio
+import com.example.core.model.ClassicAudioMode
 import com.example.core.model.ExportQualityOption
 import com.example.core.model.FilmPreset
 import com.example.core.model.FrameStyle
 import com.example.core.model.GridMode
+import com.example.core.model.OutputQualityOption
+import com.example.core.model.PerformanceProfile
+import com.example.core.model.SimulatedCameraQuality
 import com.example.core.model.TimerMode
 import com.example.core.model.TimestampFormat
 import com.example.core.model.TimestampStyle
@@ -27,6 +31,7 @@ data class SettingsUiState(
     val settings: AppSettings = AppSettings(),
     val presets: List<FilmPreset> = BuiltInPresets.all,
     val statusMessage: String? = null,
+    val performanceStatus: String = "AUTO · BALANCED · NORMAL",
 )
 
 class SettingsViewModel(
@@ -40,11 +45,13 @@ class SettingsViewModel(
         container.settingsRepository.settings,
         container.presetRepository.allPresets,
         statusMessage,
-    ) { settings, presets, msg ->
+        container.performanceManager.statusSummary,
+    ) { settings, presets, msg, perfStatus ->
         SettingsUiState(
             settings = settings,
             presets = presets,
             statusMessage = msg,
+            performanceStatus = perfStatus,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -54,7 +61,10 @@ class SettingsViewModel(
 
     fun setDefaultRatio(ratio: CameraAspectRatio) = update { it.copy(defaultPhotoRatio = ratio) }
     fun setPreferredVideoQuality(quality: VideoQualityTier) = update { it.copy(preferredVideoQuality = quality) }
+    fun setOutputQuality(quality: OutputQualityOption) = update { it.copy(outputQuality = quality) }
+    fun setDefaultSimulatedQuality(quality: SimulatedCameraQuality) = update { it.copy(defaultSimulatedQuality = quality) }
     fun setAudioRecording(enabled: Boolean) = update { it.copy(audioRecordingEnabled = enabled) }
+    fun setClassicAudioMode(mode: ClassicAudioMode) = update { it.copy(classicAudioMode = mode) }
     fun setGridMode(grid: GridMode) = update { it.copy(gridMode = grid) }
     fun setTimerMode(timer: TimerMode) = update { it.copy(timerMode = timer) }
     fun setDefaultPreset(presetId: String) = update { it.copy(defaultPresetId = presetId) }
@@ -65,6 +75,10 @@ class SettingsViewModel(
     fun setCaptureSound(enabled: Boolean) = update { it.copy(captureSoundEnabled = enabled) }
     fun setKeepOriginal(enabled: Boolean) = update { it.copy(keepOriginalMedia = enabled) }
     fun setExportQuality(quality: ExportQualityOption) = update { it.copy(exportQuality = quality) }
+    fun setPerformanceProfile(profile: PerformanceProfile) {
+        container.performanceManager.setProfile(profile)
+        update { it.copy(performanceProfile = profile) }
+    }
 
     fun clearTemporaryFiles() {
         viewModelScope.launch {

@@ -128,6 +128,8 @@ object ShaderManager {
         useOverlayTex: Boolean,
         qualityTier: AdaptiveQualityTier,
         flipOverlayY: Boolean = true,
+        simulatedWidth: Float = 0f,
+        simulatedHeight: Float = 0f,
     ) {
         val p = params.clamped()
         GLES20.glUniform2f(program.uniformLocation("uTexelSize"), texelW, texelH)
@@ -156,6 +158,13 @@ object ShaderManager {
         GLES20.glUniform1f(program.uniformLocation("uTapeDistortion"), p.tapeDistortion)
         GLES20.glUniform1f(program.uniformLocation("uFlicker"), p.flicker)
         GLES20.glUniform1f(program.uniformLocation("uLightLeak"), p.lightLeak)
+        GLES20.glUniform2f(program.uniformLocation("uSimulatedRes"), simulatedWidth, simulatedHeight)
+        GLES20.glUniform1f(program.uniformLocation("uJpegArtifacts"), p.jpegArtifacts)
+        GLES20.glUniform1f(program.uniformLocation("uColorBanding"), p.colorBanding)
+        GLES20.glUniform1f(program.uniformLocation("uOversharpen"), p.oversharpen)
+        GLES20.glUniform1f(program.uniformLocation("uChromaBleed"), p.chromaBleed)
+        GLES20.glUniform1f(program.uniformLocation("uPurpleFringing"), p.purpleFringing)
+        GLES20.glUniform1f(program.uniformLocation("uLowLightNoise"), p.lowLightNoise)
         val qVal = when (qualityTier) {
             AdaptiveQualityTier.HIGH -> 1.0f
             AdaptiveQualityTier.BALANCED -> 0.5f

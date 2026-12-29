@@ -30,6 +30,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 class AnalogSurfaceProcessor(
     private val onProcessingError: (String) -> Unit = {},
+    private val onFrameTimeMs: (Float) -> Unit = {},
 ) : SurfaceProcessor {
 
     private val glThread = HandlerThread("AftertapeGL").apply { start() }
@@ -70,6 +71,7 @@ class AnalogSurfaceProcessor(
     private var mainProgram: ShaderProgram? = null
     private var brightProgram: ShaderProgram? = null
     private var blurProgram: ShaderProgram? = null
+    private var upscaleProgram: ShaderProgram? = null
     private var overlayTextureId: Int = 0
     private var overlayBitmapCache: Bitmap? = null
     private var lastOverlayKey: String = ""
@@ -80,19 +82,34 @@ class AnalogSurfaceProcessor(
     private var fboWidth = 0
     private var fboHeight = 0
 
+    // Single lazily allocated reusable internal retro framebuffer
+    private val retroFboId = IntArray(1)
+    private val retroFboTexId = IntArray(1)
+    private var retroFboW = 0
+    private var retroFboH = 0
+    private var hasHeldRetroFrame = false
+    private var lastSimulatedRenderNs = 0L
+
     private val rawTexMatrix = FloatArray(16)
     private val outputTexMatrix = FloatArray(16)
     private val startTimeNs = System.nanoTime()
 
     private var frameCount = 0
-    private var frameTimeSumMs = 0L
+    private var frameTimeSumMs = 0f
 
     init {
         glHandler.post { initGlSafely() }
     }
 
     fun updateParameters(params: EffectParameters) {
-        effectParameters = params.clamped()
+        val clamped = params.clamped()
+        if (clamped.simulatedQuality != effectParameters.simulatedQuality ||
+            clamped.simulatedFps != effectParameters.simulatedFps
+        ) {
+            hasHeldRetroFrame = false
+            lastSimulatedRenderNs = 0L
+        }
+        effectParameters = clamped
     }
 
     fun setBypassOriginal(bypass: Boolean) {
@@ -154,6 +171,10 @@ class AnalogSurfaceProcessor(
             blurProgram = ShaderManager.buildProgram(
                 AnalogShaders.SIMPLE_VERTEX_SHADER,
                 AnalogShaders.BLUR_FRAGMENT_SHADER,
+            )
+            upscaleProgram = ShaderManager.buildProgram(
+                AnalogShaders.SIMPLE_VERTEX_SHADER,
+                AnalogShaders.UPSCALE_COMPOSITE_FRAGMENT_SHADER,
             )
 
             val tex = IntArray(1)
@@ -313,6 +334,44 @@ class AnalogSurfaceProcessor(
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
     }
 
+    private fun ensureRetroFbo(targetW: Int, targetH: Int) {
+        if (targetW <= 0 || targetH <= 0) return
+        if (retroFboId[0] == 0) {
+            GLES20.glGenFramebuffers(1, retroFboId, 0)
+            GLES20.glGenTextures(1, retroFboTexId, 0)
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, retroFboTexId[0])
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+        }
+        if (targetW == retroFboW && targetH == retroFboH) return
+        retroFboW = targetW
+        retroFboH = targetH
+        hasHeldRetroFrame = false
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, retroFboTexId[0])
+        GLES20.glTexImage2D(
+            GLES20.GL_TEXTURE_2D,
+            0,
+            GLES20.GL_RGBA,
+            targetW,
+            targetH,
+            0,
+            GLES20.GL_RGBA,
+            GLES20.GL_UNSIGNED_BYTE,
+            null,
+        )
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, retroFboId[0])
+        GLES20.glFramebufferTexture2D(
+            GLES20.GL_FRAMEBUFFER,
+            GLES20.GL_COLOR_ATTACHMENT0,
+            GLES20.GL_TEXTURE_2D,
+            retroFboTexId[0],
+            0,
+        )
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
+    }
+
     private fun updateOverlayTextureIfNeeded(outW: Int, outH: Int, params: EffectParameters): Boolean {
         if (!OverlayRenderer.hasOverlay(params) || bypassOriginal) return false
         val currentMinute = System.currentTimeMillis() / 60_000L
@@ -336,7 +395,7 @@ class AnalogSurfaceProcessor(
     private fun renderFrame(surfaceTexture: SurfaceTexture) {
         if (released.get() || surfaceTexture !== inputSurfaceTexture || inputTextureId == 0) return
         if (eglDisplay == EGL14.EGL_NO_DISPLAY || eglContext == EGL14.EGL_NO_CONTEXT || placeholderSurface == EGL14.EGL_NO_SURFACE) return
-        val renderStartMs = System.currentTimeMillis()
+        val renderStartNs = System.nanoTime()
         val deadOutputs = mutableListOf<SurfaceOutput>()
         try {
             EGL14.eglMakeCurrent(eglDisplay, placeholderSurface, placeholderSurface, eglContext)
@@ -346,9 +405,11 @@ class AnalogSurfaceProcessor(
             val main = mainProgram ?: return
             val bright = brightProgram ?: return
             val blur = blurProgram ?: return
+            val upscale = upscaleProgram ?: return
             val params = effectParameters
             val tier = qualityTier
-            val timeSec = (System.nanoTime() - startTimeNs) / 1_000_000_000f
+            val isEffectOriginal = bypassOriginal || params.isEffectivelyOriginal()
+            val timeSec = (renderStartNs - startTimeNs) / 1_000_000_000f
 
             for ((surfaceOutput, eglSurf) in outputSurfaces.entries.toList()) {
                 if (eglSurf == EGL14.EGL_NO_SURFACE) {
@@ -360,7 +421,77 @@ class AnalogSurfaceProcessor(
 
                 surfaceOutput.updateTransformMatrix(outputTexMatrix, rawTexMatrix)
 
-                val useBloom = !bypassOriginal &&
+                val useRetroFbo = !isEffectOriginal &&
+                    (params.simulatedQuality.isSimulatedLowRes || params.simulatedFps > 0)
+
+                if (useRetroFbo) {
+                    val (simW, simH) = if (params.simulatedQuality.isSimulatedLowRes) {
+                        params.simulatedQuality.computeInternalSize(w, h)
+                    } else {
+                        val s = tier.previewScale.coerceIn(0.5f, 1.0f)
+                        (((w * s).toInt() + 1) and 1.inv()).coerceAtLeast(64) to
+                            (((h * s).toInt() + 1) and 1.inv()).coerceAtLeast(64)
+                    }
+                    ensureRetroFbo(simW, simH)
+
+                    val minIntervalNs = if (params.simulatedFps > 0) 1_000_000_000L / params.simulatedFps else 0L
+                    val shouldUpdate = !hasHeldRetroFrame ||
+                        minIntervalNs == 0L ||
+                        (renderStartNs - lastSimulatedRenderNs) >= minIntervalNs
+
+                    if (shouldUpdate) {
+                        lastSimulatedRenderNs = renderStartNs
+                        hasHeldRetroFrame = true
+                        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, retroFboId[0])
+                        GLES20.glViewport(0, 0, simW, simH)
+                        main.use()
+                        ShaderManager.bindQuad(main)
+                        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+                        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, inputTextureId)
+                        GLES20.glUniform1i(main.uniformLocation("uTexture"), 0)
+                        GLES20.glUniformMatrix4fv(main.uniformLocation("uTexMatrix"), 1, false, outputTexMatrix, 0)
+                        ShaderManager.uploadEffectUniforms(
+                            program = main,
+                            params = params,
+                            timeSeconds = timeSec,
+                            texelW = 1f / simW.coerceAtLeast(1),
+                            texelH = 1f / simH.coerceAtLeast(1),
+                            bypass = false,
+                            useBloomTex = false,
+                            useOverlayTex = false,
+                            qualityTier = tier,
+                            simulatedWidth = simW.toFloat(),
+                            simulatedHeight = simH.toFloat(),
+                        )
+                        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+                        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
+                    }
+
+                    if (!EGL14.eglMakeCurrent(eglDisplay, eglSurf, eglSurf, eglContext)) {
+                        deadOutputs += surfaceOutput
+                        continue
+                    }
+                    GLES20.glViewport(0, 0, w, h)
+                    val useOverlay = updateOverlayTextureIfNeeded(w, h, params)
+                    upscale.use()
+                    ShaderManager.bindQuad(upscale)
+                    GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+                    GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, retroFboTexId[0])
+                    GLES20.glUniform1i(upscale.uniformLocation("uTexture"), 0)
+                    GLES20.glActiveTexture(GLES20.GL_TEXTURE2)
+                    GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, overlayTextureId)
+                    GLES20.glUniform1i(upscale.uniformLocation("uOverlayTexture"), 2)
+                    GLES20.glUniform1f(upscale.uniformLocation("uUseOverlayTex"), if (useOverlay) 1f else 0f)
+                    GLES20.glUniform1f(upscale.uniformLocation("uFlipOverlayY"), 1f)
+                    GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+                    EGLExt.eglPresentationTimeANDROID(eglDisplay, eglSurf, surfaceTexture.timestamp)
+                    if (!EGL14.eglSwapBuffers(eglDisplay, eglSurf)) {
+                        deadOutputs += surfaceOutput
+                    }
+                    continue
+                }
+
+                val useBloom = !isEffectOriginal &&
                     tier != AdaptiveQualityTier.COMPATIBILITY &&
                     (params.bloom > 0.04f || params.halation > 0.04f) &&
                     params.intensity > 0.01f
@@ -413,7 +544,7 @@ class AnalogSurfaceProcessor(
                 }
                 GLES20.glViewport(0, 0, w, h)
 
-                val useOverlay = updateOverlayTextureIfNeeded(w, h, params)
+                val useOverlay = if (isEffectOriginal) false else updateOverlayTextureIfNeeded(w, h, params)
 
                 main.use()
                 ShaderManager.bindQuad(main)
@@ -436,7 +567,7 @@ class AnalogSurfaceProcessor(
                     timeSeconds = timeSec,
                     texelW = 1f / w.coerceAtLeast(1),
                     texelH = 1f / h.coerceAtLeast(1),
-                    bypass = bypassOriginal,
+                    bypass = isEffectOriginal,
                     useBloomTex = useBloom,
                     useOverlayTex = useOverlay,
                     qualityTier = tier,
@@ -448,18 +579,14 @@ class AnalogSurfaceProcessor(
                 }
             }
 
-            // Lightweight adaptive quality check every 45 frames
+            // Report batched frame time to PerformanceManager (single source of truth with hysteresis)
+            val elapsedMs = (System.nanoTime() - renderStartNs) / 1_000_000f
             frameCount++
-            frameTimeSumMs += (System.currentTimeMillis() - renderStartMs)
-            if (frameCount >= 45) {
-                val avgMs = frameTimeSumMs.toFloat() / frameCount
-                if (avgMs > 28f && qualityTier == AdaptiveQualityTier.HIGH) {
-                    qualityTier = AdaptiveQualityTier.BALANCED
-                } else if (avgMs > 42f && qualityTier == AdaptiveQualityTier.BALANCED) {
-                    qualityTier = AdaptiveQualityTier.COMPATIBILITY
-                }
+            frameTimeSumMs += elapsedMs
+            if (frameCount >= 5) {
+                onFrameTimeMs(frameTimeSumMs / frameCount)
                 frameCount = 0
-                frameTimeSumMs = 0L
+                frameTimeSumMs = 0f
             }
         } catch (err: Throwable) {
             Log.e(TAG, "Frame render error", err)
@@ -491,9 +618,18 @@ class AnalogSurfaceProcessor(
             mainProgram?.release()
             brightProgram?.release()
             blurProgram?.release()
+            upscaleProgram?.release()
             if (eglDisplay != EGL14.EGL_NO_DISPLAY) {
                 GLES20.glDeleteFramebuffers(2, fboIds, 0)
                 GLES20.glDeleteTextures(2, fboTexIds, 0)
+                if (retroFboId[0] != 0) {
+                    GLES20.glDeleteFramebuffers(1, retroFboId, 0)
+                    retroFboId[0] = 0
+                }
+                if (retroFboTexId[0] != 0) {
+                    GLES20.glDeleteTextures(1, retroFboTexId, 0)
+                    retroFboTexId[0] = 0
+                }
                 if (overlayTextureId != 0) GLES20.glDeleteTextures(1, intArrayOf(overlayTextureId), 0)
                 inputTexIds.values.forEach { texId ->
                     if (texId != 0) GLES20.glDeleteTextures(1, intArrayOf(texId), 0)

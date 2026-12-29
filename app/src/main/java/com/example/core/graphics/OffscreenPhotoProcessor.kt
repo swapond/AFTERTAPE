@@ -14,19 +14,21 @@ import android.util.Log
 import com.example.core.model.AdaptiveQualityTier
 import com.example.core.model.CameraAspectRatio
 import com.example.core.model.EffectParameters
+import com.example.core.model.OutputQualityOption
 import com.example.core.util.AspectRatioMath
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.abs
+import kotlin.math.floor
 import kotlin.math.sin
 import kotlin.random.Random
 
 /**
  * Full-resolution still-image analog processor using the exact same GLSL shaders
  * and OverlayRenderer as the live CameraX pipeline via an offscreen EGL pbuffer.
- * Includes a faithful software fallback if an environment cannot allocate EGL pbuffers.
+ * Supports decoupled internal simulated camera quality vs final output resolution.
  */
 object OffscreenPhotoProcessor {
     private const val TAG = "OffscreenPhotoProc"
@@ -39,6 +41,7 @@ object OffscreenPhotoProcessor {
         maxLongEdgePx: Int = 3840,
         timestampMs: Long = System.currentTimeMillis(),
         qualityTier: AdaptiveQualityTier = AdaptiveQualityTier.HIGH,
+        outputQuality: OutputQualityOption = OutputQualityOption.ORIGINAL_CAPTURE,
     ): Bitmap = withContext(Dispatchers.Default) {
         val oriented = applyRotationAndScale(source, rotationDegrees, maxLongEdgePx)
         val cropped = if (aspectRatio != null) {
@@ -60,20 +63,86 @@ object OffscreenPhotoProcessor {
             oriented
         }
 
+        val (rawOutW, rawOutH) = outputQuality.computeOutputDimensions(
+            srcW = cropped.width,
+            srcH = cropped.height,
+            aspectRatio = aspectRatio,
+            simulatedQuality = params.simulatedQuality,
+            evenAligned = false,
+        )
+        val outLongEdge = maxOf(rawOutW, rawOutH)
+        val outCapScale = if (outLongEdge > maxLongEdgePx) maxLongEdgePx.toFloat() / outLongEdge else 1f
+        val outW = (rawOutW * outCapScale).toInt().coerceAtLeast(64)
+        val outH = (rawOutH * outCapScale).toInt().coerceAtLeast(64)
+
         if (params.isEffectivelyOriginal()) {
-            return@withContext cropped
+            val finalOrig = if (outW != cropped.width || outH != cropped.height) {
+                Bitmap.createScaledBitmap(cropped, outW, outH, true)
+            } else {
+                cropped
+            }
+            if (oriented !== source && oriented !== cropped && oriented !== finalOrig) oriented.recycle()
+            if (cropped !== source && cropped !== finalOrig) cropped.recycle()
+            return@withContext finalOrig
+        }
+
+        val useRetroInternal = params.simulatedQuality.isSimulatedLowRes
+        val (simW, simH) = if (useRetroInternal) {
+            params.simulatedQuality.computeInternalSize(cropped.width, cropped.height)
+        } else {
+            outW to outH
+        }
+
+        // Downscale strictly before grading so softness, noise, and 8x8 DCT blocks feel authentically low-res
+        val workingInput = if (simW != cropped.width || simH != cropped.height) {
+            Bitmap.createScaledBitmap(cropped, simW, simH, true)
+        } else {
+            cropped
+        }
+
+        // Render grade WITHOUT overlay when we still need to bilinearly upscale,
+        // so overlays stay razor-sharp at final output resolution.
+        val needsPostScaleOverlay = (simW != outW || simH != outH) && OverlayRenderer.hasOverlay(params)
+        val renderParams = if (needsPostScaleOverlay) {
+            params.copy(timestampFormat = com.example.core.model.TimestampFormat.NONE, frameStyle = com.example.core.model.FrameStyle.NONE, showRecIndicator = false)
+        } else {
+            params
         }
 
         val gpuResult = runCatching {
-            renderWithEgl(cropped, params, timestampMs, qualityTier)
+            renderWithEgl(
+                input = workingInput,
+                params = renderParams,
+                timestampMs = timestampMs,
+                qualityTier = qualityTier,
+                simulatedWidth = simW.toFloat(),
+                simulatedHeight = simH.toFloat(),
+            )
         }.onFailure { err ->
             Log.w(TAG, "Offscreen EGL unavailable, falling back to software analog render", err)
         }.getOrNull()
 
-        val result = gpuResult ?: renderSoftwareFallback(cropped, params, timestampMs)
-        if (oriented !== source && oriented !== cropped) oriented.recycle()
-        if (cropped !== source && cropped !== result) cropped.recycle()
-        result
+        val graded = gpuResult ?: renderSoftwareFallback(workingInput, renderParams, timestampMs)
+
+        // Bilinear upscale to requested output dimensions (never introduces artificial modern sharpness)
+        val scaledOutput = if (graded.width != outW || graded.height != outH) {
+            val mutable = Bitmap.createScaledBitmap(graded, outW, outH, true)
+            if (graded !== workingInput && graded !== mutable) graded.recycle()
+            if (mutable.isMutable) mutable else mutable.copy(Bitmap.Config.ARGB_8888, true).also { mutable.recycle() }
+        } else if (needsPostScaleOverlay && !graded.isMutable) {
+            graded.copy(Bitmap.Config.ARGB_8888, true).also { if (graded !== workingInput) graded.recycle() }
+        } else {
+            graded
+        }
+
+        if (needsPostScaleOverlay) {
+            OverlayRenderer.drawOverlay(Canvas(scaledOutput), outW, outH, params, timestampMs)
+        }
+
+        if (oriented !== source && oriented !== cropped && oriented !== scaledOutput) oriented.recycle()
+        if (workingInput !== cropped && workingInput !== source && workingInput !== scaledOutput) workingInput.recycle()
+        if (cropped !== source && cropped !== scaledOutput) cropped.recycle()
+        scaledOutput
     }
 
     private fun applyRotationAndScale(src: Bitmap, rotationDegrees: Int, maxLongEdgePx: Int): Bitmap {
@@ -93,6 +162,8 @@ object OffscreenPhotoProcessor {
         params: EffectParameters,
         timestampMs: Long,
         qualityTier: AdaptiveQualityTier,
+        simulatedWidth: Float = input.width.toFloat(),
+        simulatedHeight: Float = input.height.toFloat(),
     ): Bitmap {
         val w = input.width
         val h = input.height
@@ -190,6 +261,8 @@ object OffscreenPhotoProcessor {
                 useOverlayTex = hasOverlay,
                 qualityTier = qualityTier,
                 flipOverlayY = false,
+                simulatedWidth = simulatedWidth,
+                simulatedHeight = simulatedHeight,
             )
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
 
@@ -211,8 +284,8 @@ object OffscreenPhotoProcessor {
     }
 
     /**
-     * Faithful CPU fallback implementing the same color, fade, contrast, grain,
-     * vignette, and overlay burn-in math when an offscreen EGL context is unavailable.
+     * Faithful CPU fallback implementing the same color, fade, contrast, classic mobile banding/noise,
+     * grain, vignette, and overlay burn-in math when an offscreen EGL context is unavailable.
      */
     fun renderSoftwareFallback(
         input: Bitmap,
@@ -232,6 +305,7 @@ object OffscreenPhotoProcessor {
         val satFactor = (1f + p.saturation).coerceIn(0f, 2f)
         val invW = 1f / w.coerceAtLeast(1)
         val invH = 1f / h.coerceAtLeast(1)
+        val bandingLevels = 64f + (14f - 64f) * p.colorBanding
 
         for (y in 0 until h) {
             val ny = y * invH
@@ -263,19 +337,29 @@ object OffscreenPhotoProcessor {
                 g = blackLift + (whiteCeil - blackLift) * (((g - 0.5f) * cAmount + 0.5f).coerceIn(0f, 1f))
                 b = blackLift + (whiteCeil - blackLift) * (((b - 0.5f) * cAmount + 0.5f).coerceIn(0f, 1f))
 
+                if (p.colorBanding > 0.005f) {
+                    val qr = floor(r * bandingLevels + 0.5f) / bandingLevels
+                    val qg = floor(g * bandingLevels + 0.5f) / bandingLevels
+                    val qb = floor(b * bandingLevels + 0.5f) / bandingLevels
+                    val mixB = p.colorBanding * 0.62f
+                    r += (qr - r) * mixB
+                    g += (qg - g) * mixB
+                    b += (qb - b) * mixB
+                }
+
                 val gluma = 0.29f * r + 0.57f * g + 0.14f * b
                 r = gluma + (r - gluma) * satFactor
                 g = gluma + (g - gluma) * satFactor
                 b = gluma + (b - gluma) * satFactor
 
-                if (p.monochrome > 0.001f) {
+                if (p.monochrome > 0.005f) {
                     val s = (0.32f * r + 0.56f * g + 0.12f * b).coerceIn(0f, 1f)
-                    r = r + (s * 1.01f - r) * p.monochrome
-                    g = g + (s - g) * p.monochrome
-                    b = b + (s * 0.975f - b) * p.monochrome
+                    r += (s * 1.01f - r) * p.monochrome
+                    g += (s - g) * p.monochrome
+                    b += (s * 0.975f - b) * p.monochrome
                 }
 
-                if (p.grainAmount > 0.001f) {
+                if (p.grainAmount > 0.005f) {
                     val gVal = (rng.nextFloat() - 0.5f) * p.grainAmount * 0.13f *
                         (1f - abs(gluma * 2f - 1f) * 0.65f)
                     r += gVal
@@ -283,7 +367,17 @@ object OffscreenPhotoProcessor {
                     b += gVal
                 }
 
-                if (p.vignette > 0.001f) {
+                if (p.lowLightNoise > 0.005f) {
+                    val darkMask = (1f - ((luma - 0.02f) / 0.48f).coerceIn(0f, 1f)) * p.lowLightNoise
+                    val nr = (rng.nextFloat() - 0.5f) * 0.14f * darkMask
+                    val ng = (rng.nextFloat() - 0.42f) * 0.18f * darkMask
+                    val nb = (rng.nextFloat() - 0.5f) * 0.15f * darkMask
+                    r += nr
+                    g += ng
+                    b += nb
+                }
+
+                if (p.vignette > 0.005f) {
                     val dx = x * invW - 0.5f
                     val dist = kotlin.math.sqrt(dx * dx + dy * dy)
                     val vig = ((dist - 0.28f) / 0.64f).coerceIn(0f, 1f)

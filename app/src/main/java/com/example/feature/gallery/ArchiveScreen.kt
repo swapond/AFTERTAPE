@@ -75,6 +75,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.R
 import com.example.core.designsystem.HairlineChip
 import com.example.core.designsystem.HardwareDivider
@@ -316,8 +317,16 @@ private fun ArchiveThumbnailCell(
             .clickable(onClick = onClick)
             .testTag("archive_item_${item.id}"),
     ) {
+        val context = LocalContext.current
+        val thumbnailRequest = remember(item.uri) {
+            ImageRequest.Builder(context)
+                .data(item.uri)
+                .size(256)
+                .crossfade(false)
+                .build()
+        }
         AsyncImage(
-            model = item.uri,
+            model = thumbnailRequest,
             contentDescription = item.displayName,
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize(),

@@ -3,6 +3,7 @@ package com.example.core
 import android.content.Context
 import com.example.core.media.ExportManager
 import com.example.core.util.HapticManager
+import com.example.core.util.PerformanceManager
 import com.example.core.util.ShutterSoundPlayer
 import com.example.core.util.ThermalMonitor
 import com.example.data.local.AftertapeDatabase
@@ -22,5 +23,6 @@ class AppContainer(context: Context) {
     val exportManager = ExportManager(appContext, mediaRepository)
     val hapticManager = HapticManager(appContext)
     val shutterSoundPlayer = ShutterSoundPlayer()
-    val thermalMonitor = ThermalMonitor(appContext)
+    val performanceManager = PerformanceManager(appContext)
+    val thermalMonitor = ThermalMonitor(appContext, performanceManager)
 }

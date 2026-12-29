@@ -75,10 +75,40 @@ class MediaRepository(
         refreshTrigger.value++
     }
 
+    /**
+     * Lightweight startup query fetching at most 1 latest photo and 1 latest video so the
+     * camera launcher can render the archive thumbnail badge without a full MediaStore scan.
+     */
+    suspend fun loadLatestThumbnailHint(): MediaItemRecord? = withContext(Dispatchers.IO) {
+        val resolver = context.contentResolver
+        val latestImage = queryCollection(
+            resolver = resolver,
+            collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
+            } else {
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+            },
+            isVideo = false,
+            limit = 1,
+        ).firstOrNull()
+        val latestVideo = queryCollection(
+            resolver = resolver,
+            collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
+            } else {
+                MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+            },
+            isVideo = true,
+            limit = 1,
+        ).firstOrNull()
+        listOfNotNull(latestImage, latestVideo).maxByOrNull { it.dateTakenMs }
+    }
+
     private fun queryCollection(
         resolver: ContentResolver,
         collection: Uri,
         isVideo: Boolean,
+        limit: Int = Int.MAX_VALUE,
     ): List<MediaItemRecord> {
         val results = mutableListOf<MediaItemRecord>()
         val projection = buildList {
@@ -116,7 +146,7 @@ class MediaRepository(
                 val sizeCol = cursor.getColumnIndex(MediaStore.MediaColumns.SIZE)
                 val durCol = if (isVideo) cursor.getColumnIndex(MediaStore.Video.VideoColumns.DURATION) else -1
 
-                while (cursor.moveToNext()) {
+                while (cursor.moveToNext() && results.size < limit) {
                     val id = cursor.getLong(idCol)
                     val uri = ContentUris.withAppendedId(collection, id)
                     val name = cursor.getString(nameCol) ?: "AFTERTAPE"
@@ -343,5 +373,16 @@ class MediaRepository(
             }
         }
         freed
+    }
+
+    suspend fun cleanStaleExportCache(maxAgeMs: Long = 24L * 60L * 60L * 1000L) = withContext(Dispatchers.IO) {
+        val dir = File(context.cacheDir, "exports")
+        if (!dir.exists()) return@withContext
+        val cutoff = System.currentTimeMillis() - maxAgeMs
+        dir.listFiles()?.forEach { file ->
+            if (file.isFile && file.lastModified() < cutoff) {
+                runCatching { file.delete() }
+            }
+        }
     }
 }

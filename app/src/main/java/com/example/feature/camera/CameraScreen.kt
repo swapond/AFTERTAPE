@@ -232,6 +232,7 @@ fun CameraScreen(
             state = state,
             onCycleFlash = viewModel::cycleFlashMode,
             onCycleAspectRatio = viewModel::cycleAspectRatio,
+            onCycleOutputQuality = viewModel::cycleOutputQuality,
             onCycleQuality = viewModel::cycleVideoQuality,
             onCycleGrid = viewModel::cycleGridMode,
             onCycleTimer = viewModel::cycleTimerMode,
@@ -294,6 +295,7 @@ fun CameraScreen(
                         focusPoint = focusPoint,
                         isRecording = state.isRecordingActive,
                         showShutterFlash = showShutterFlash,
+                        reducedAnimations = state.qualityTier.reducedAnimations,
                     )
 
                     // Countdown overlay
@@ -309,50 +311,43 @@ fun CameraScreen(
                         )
                     }
 
-                    // Active recording timer badge
-                    if (cs is CaptureState.Recording || cs is CaptureState.RecordingPaused) {
-                        val elapsed = if (cs is CaptureState.Recording) cs.elapsedMs else (cs as CaptureState.RecordingPaused).elapsedMs
-                        val paused = cs is CaptureState.RecordingPaused
+                    // Active recording timer badge (isolated composable to narrow recomposition scope)
+                    RecordingTimerBadge(
+                        captureState = cs,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 12.dp),
+                    )
+
+                    // Critical thermal warning banner (only shown on real critical thermal emergency)
+                    state.thermalCriticalWarning?.let { warning ->
                         Surface(
-                            color = Color.Black.copy(alpha = 0.72f),
-                            border = BorderStroke(1.dp, if (paused) AftertapeAccent else AftertapeRecordingRed),
+                            color = AftertapeSurfaceRaised.copy(alpha = 0.95f),
+                            border = BorderStroke(1.dp, AftertapeRecordingRed),
                             shape = RoundedCornerShape(4.dp),
                             modifier = Modifier
                                 .align(Alignment.TopCenter)
-                                .padding(top = 12.dp)
-                                .testTag("recording_timer"),
+                                .padding(top = 52.dp, start = 16.dp, end = 16.dp)
+                                .clickable { viewModel.dismissThermalWarning() }
+                                .testTag("thermal_warning_banner"),
                         ) {
                             Text(
-                                text = "${if (paused) "PAUSED " else ""}${DateFormatter.formatDuration(elapsed)}",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = if (paused) AftertapeAccent else AftertapePrimaryText,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                text = warning,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = AftertapePrimaryText,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                             )
                         }
                     }
 
                     // Status toast pill inside viewfinder
-                    androidx.compose.animation.AnimatedVisibility(
-                        visible = state.statusBanner != null,
-                        enter = fadeIn(),
-                        exit = fadeOut(),
+                    StatusBannerOverlay(
+                        message = state.statusBanner,
                         modifier = Modifier
                             .align(Alignment.TopCenter)
-                            .padding(top = 48.dp),
-                    ) {
-                        Surface(
-                            color = AftertapeSurface.copy(alpha = 0.92f),
-                            border = BorderStroke(1.dp, AftertapeBorder),
-                            shape = RoundedCornerShape(4.dp),
-                        ) {
-                            Text(
-                                text = state.statusBanner.orEmpty(),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = AftertapePrimaryText,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                            )
-                        }
-                    }
+                            .padding(top = if (state.thermalCriticalWarning != null) 108.dp else 48.dp),
+                    )
 
                     // Bottom viewfinder bar: Lens zoom chips + Compare Original + EV toggle
                     val compareOriginalCd = stringResource(R.string.cd_compare_original)
@@ -484,6 +479,8 @@ fun CameraScreen(
             onSaveCustomPreset = viewModel::saveCustomPreset,
             onRenameCustomPreset = viewModel::renameCustomPreset,
             onDeleteCustomPreset = viewModel::deleteCustomPreset,
+            classicAudioMode = state.classicAudioMode,
+            onSelectAudioMode = viewModel::setClassicAudioMode,
         )
 
         // 4. ACTIVE PRESET IDENTIFIER + TUNE TOGGLE + FILM STRIP
@@ -705,10 +702,63 @@ fun CameraScreen(
 }
 
 @Composable
+private fun RecordingTimerBadge(
+    captureState: CaptureState,
+    modifier: Modifier = Modifier,
+) {
+    if (captureState !is CaptureState.Recording && captureState !is CaptureState.RecordingPaused) return
+    val elapsed = if (captureState is CaptureState.Recording) captureState.elapsedMs else (captureState as CaptureState.RecordingPaused).elapsedMs
+    val paused = captureState is CaptureState.RecordingPaused
+    val formatted = remember(elapsed / 1000L, paused) {
+        "${if (paused) "PAUSED " else ""}${DateFormatter.formatDuration(elapsed)}"
+    }
+    Surface(
+        color = Color.Black.copy(alpha = 0.72f),
+        border = BorderStroke(1.dp, if (paused) AftertapeAccent else AftertapeRecordingRed),
+        shape = RoundedCornerShape(4.dp),
+        modifier = modifier.testTag("recording_timer"),
+    ) {
+        Text(
+            text = formatted,
+            style = MaterialTheme.typography.labelLarge,
+            color = if (paused) AftertapeAccent else AftertapePrimaryText,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+        )
+    }
+}
+
+@Composable
+private fun StatusBannerOverlay(
+    message: String?,
+    modifier: Modifier = Modifier,
+) {
+    androidx.compose.animation.AnimatedVisibility(
+        visible = message != null,
+        enter = fadeIn(),
+        exit = fadeOut(),
+        modifier = modifier,
+    ) {
+        Surface(
+            color = AftertapeSurface.copy(alpha = 0.92f),
+            border = BorderStroke(1.dp, AftertapeBorder),
+            shape = RoundedCornerShape(4.dp),
+        ) {
+            Text(
+                text = message.orEmpty(),
+                style = MaterialTheme.typography.labelMedium,
+                color = AftertapePrimaryText,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            )
+        }
+    }
+}
+
+@Composable
 private fun TopCameraBar(
     state: CameraUiState,
     onCycleFlash: () -> Unit,
     onCycleAspectRatio: () -> Unit,
+    onCycleOutputQuality: () -> Unit,
     onCycleQuality: () -> Unit,
     onCycleGrid: () -> Unit,
     onCycleTimer: () -> Unit,
@@ -764,10 +814,19 @@ private fun TopCameraBar(
                     contentDesc = stringResource(R.string.cd_aspect_ratio),
                 )
                 Spacer(modifier = Modifier.width(2.dp))
-                if (state.captureMode == CaptureMode.VIDEO) {
+                TechnicalBadge(
+                    text = state.outputQuality.shortLabel,
+                    accent = state.outputQuality == com.example.core.model.OutputQualityOption.SD ||
+                        state.outputQuality == com.example.core.model.OutputQualityOption.RETRO_NATIVE,
+                    onClick = onCycleOutputQuality,
+                    testTag = "output_quality_button",
+                    contentDesc = "Output resolution ${state.outputQuality.label}",
+                )
+                if (state.captureMode == CaptureMode.VIDEO && state.videoQuality == com.example.core.model.VideoQualityTier.UHD_4K) {
+                    Spacer(modifier = Modifier.width(2.dp))
                     TechnicalBadge(
                         text = "${state.videoQuality.label} 30",
-                        accent = state.videoQuality == com.example.core.model.VideoQualityTier.UHD_4K,
+                        accent = true,
                         onClick = onCycleQuality,
                         testTag = "video_quality_button",
                     )

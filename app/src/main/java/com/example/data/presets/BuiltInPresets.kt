@@ -2,10 +2,16 @@ package com.example.data.presets
 
 import com.example.core.model.EffectParameters
 import com.example.core.model.FilmPreset
+import com.example.core.model.PresetCollection
+import com.example.core.model.SimulatedCameraQuality
 
 object BuiltInPresets {
     const val ORIGINAL_ID = "original"
     const val DEFAULT_ID = "forgotten_98"
+    const val MOBILE_03_ID = "mobile_03"
+    const val MOBILE_NIGHT_ID = "mobile_night"
+    const val POCKET_VIDEO_06_ID = "pocket_video_06"
+    const val MOBILE_2008_ID = "mobile_2008"
 
     val all: List<FilmPreset> = listOf(
         FilmPreset(
@@ -270,7 +276,165 @@ object BuiltInPresets {
             swatchShadowHex = 0xFF171716,
             swatchHighlightHex = 0xFFE5E2DA,
         ),
+        // ── CLASSIC MOBILE COLLECTION (2000s feature-phone cameras, no branded assets) ──
+        FilmPreset(
+            id = MOBILE_03_ID,
+            name = "MOBILE 0.3",
+            code = "CM-03",
+            mood = "Early 0.3MP VGA sensor, greenish shadows, soft lens, mild JPEG blocks.",
+            parameters = EffectParameters(
+                intensity = 1.0f,
+                fade = 0.14f,
+                contrast = -0.18f,
+                saturation = -0.22f,
+                temperature = -0.06f,
+                tint = -0.16f,
+                shadowCastR = -0.03f,
+                shadowCastG = 0.08f,
+                shadowCastB = 0.02f,
+                highlightWarmth = 0.06f,
+                grainAmount = 0.10f,
+                grainSize = 0.45f,
+                analogNoise = 0.36f,
+                bloom = 0.18f,
+                halation = 0.0f,
+                softness = 0.46f,
+                vignette = 0.24f,
+                chromaticAberration = 0.26f,
+                simulatedQuality = SimulatedCameraQuality.MP_0_3_VGA,
+                jpegArtifacts = 0.56f,
+                colorBanding = 0.28f,
+                oversharpen = 0.0f,
+                chromaBleed = 0.38f,
+                purpleFringing = 0.44f,
+                lowLightNoise = 0.22f,
+            ),
+            isBuiltIn = true,
+            isPremiumTier = false,
+            swatchPrimaryHex = 0xFF5A6B5C,
+            swatchShadowHex = 0xFF1B241C,
+            swatchHighlightHex = 0xFFD4DDD2,
+            collection = PresetCollection.CLASSIC_MOBILE,
+        ),
+        FilmPreset(
+            id = MOBILE_NIGHT_ID,
+            name = "MOBILE NIGHT",
+            code = "CM-NT",
+            mood = "Gloomy low-light sensor, chromatic shadow noise, soft streetlights.",
+            parameters = EffectParameters(
+                intensity = 1.0f,
+                fade = 0.08f,
+                contrast = 0.10f,
+                saturation = -0.28f,
+                temperature = -0.18f,
+                tint = -0.12f,
+                shadowCastR = 0.04f,
+                shadowCastG = 0.09f,
+                shadowCastB = 0.10f,
+                highlightWarmth = 0.16f,
+                grainAmount = 0.16f,
+                grainSize = 0.58f,
+                analogNoise = 0.62f,
+                bloom = 0.44f,
+                halation = 0.14f,
+                softness = 0.50f,
+                vignette = 0.42f,
+                chromaticAberration = 0.24f,
+                flicker = 0.16f,
+                simulatedQuality = SimulatedCameraQuality.MP_0_3_VGA,
+                jpegArtifacts = 0.50f,
+                colorBanding = 0.34f,
+                chromaBleed = 0.48f,
+                purpleFringing = 0.30f,
+                lowLightNoise = 0.85f,
+            ),
+            isBuiltIn = true,
+            isPremiumTier = false,
+            swatchPrimaryHex = 0xFF282D38,
+            swatchShadowHex = 0xFF0D1114,
+            swatchHighlightHex = 0xFF8C94A8,
+            collection = PresetCollection.CLASSIC_MOBILE,
+        ),
+        FilmPreset(
+            id = POCKET_VIDEO_06_ID,
+            name = "POCKET VIDEO '06",
+            code = "PV-06",
+            mood = "Early QVGA/QCIF mobile clip, block artifacts, 15 FPS motion cadence.",
+            parameters = EffectParameters(
+                intensity = 1.0f,
+                fade = 0.16f,
+                contrast = -0.22f,
+                saturation = -0.32f,
+                temperature = 0.04f,
+                tint = -0.10f,
+                shadowCastR = -0.02f,
+                shadowCastG = 0.05f,
+                shadowCastB = 0.04f,
+                analogNoise = 0.42f,
+                bloom = 0.14f,
+                softness = 0.54f,
+                vignette = 0.22f,
+                chromaticAberration = 0.20f,
+                flicker = 0.14f,
+                simulatedQuality = SimulatedCameraQuality.MP_0_1_VIDEO,
+                jpegArtifacts = 0.74f,
+                colorBanding = 0.42f,
+                chromaBleed = 0.58f,
+                purpleFringing = 0.20f,
+                lowLightNoise = 0.28f,
+                simulatedFps = 15,
+            ),
+            isBuiltIn = true,
+            isPremiumTier = false,
+            swatchPrimaryHex = 0xFF535D63,
+            swatchShadowHex = 0xFF191D20,
+            swatchHighlightHex = 0xFFC8CED1,
+            collection = PresetCollection.CLASSIC_MOBILE,
+        ),
+        FilmPreset(
+            id = MOBILE_2008_ID,
+            name = "MOBILE 2008",
+            code = "CM-08",
+            mood = "Later 1.3–2MP feature phone, muted tones, mild edge oversharpening.",
+            parameters = EffectParameters(
+                intensity = 1.0f,
+                fade = 0.10f,
+                contrast = 0.06f,
+                saturation = -0.16f,
+                temperature = 0.06f,
+                tint = -0.06f,
+                shadowCastR = 0.0f,
+                shadowCastG = 0.03f,
+                shadowCastB = 0.02f,
+                highlightWarmth = 0.08f,
+                grainAmount = 0.08f,
+                grainSize = 0.28f,
+                analogNoise = 0.20f,
+                bloom = 0.12f,
+                softness = 0.18f,
+                vignette = 0.16f,
+                chromaticAberration = 0.14f,
+                simulatedQuality = SimulatedCameraQuality.MP_1_3,
+                jpegArtifacts = 0.36f,
+                colorBanding = 0.14f,
+                oversharpen = 0.52f,
+                chromaBleed = 0.20f,
+                purpleFringing = 0.24f,
+                lowLightNoise = 0.10f,
+            ),
+            isBuiltIn = true,
+            isPremiumTier = false,
+            swatchPrimaryHex = 0xFF6B6E68,
+            swatchShadowHex = 0xFF202220,
+            swatchHighlightHex = 0xFFD9DAD4,
+            collection = PresetCollection.CLASSIC_MOBILE,
+        ),
     )
+
+    val classicMobileIds: Set<String> = all
+        .filter { it.collection == PresetCollection.CLASSIC_MOBILE }
+        .map { it.id }
+        .toSet()
 
     fun byId(id: String): FilmPreset = all.firstOrNull { it.id == id } ?: all[1]
 }

@@ -44,6 +44,7 @@ class CameraController(
     private val context: Context,
     private val onCapabilitiesUpdated: (CameraCapabilities) -> Unit,
     private val onError: (String) -> Unit,
+    private val onFrameTimeMs: (Float) -> Unit = {},
 ) {
     private val mainExecutor = ContextCompat.getMainExecutor(context)
     private val captureExecutor = Executors.newSingleThreadExecutor()
@@ -56,9 +57,10 @@ class CameraController(
         private set
     private var previewUseCase: Preview? = null
 
-    val surfaceProcessor = AnalogSurfaceProcessor { err ->
-        Log.e(TAG, "SurfaceProcessor error: $err")
-    }
+    val surfaceProcessor = AnalogSurfaceProcessor(
+        onProcessingError = { err -> Log.e(TAG, "SurfaceProcessor error: $err") },
+        onFrameTimeMs = onFrameTimeMs,
+    )
 
     /** True when the device couldn't bind CameraEffect to VideoCapture and requires post-process export. */
     var videoRequiresPostProcess: Boolean = false

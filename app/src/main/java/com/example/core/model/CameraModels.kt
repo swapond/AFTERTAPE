@@ -53,15 +53,86 @@ enum class TimerMode(val label: String, val seconds: Int) {
     TEN_SEC("10S", 10),
 }
 
+enum class PerformanceProfile(val label: String, val subtitle: String) {
+    AUTO("AUTO", "Adapts quality to frame time, memory & thermals"),
+    ECO("ECO", "Lowest GPU/battery load for older or warm devices"),
+    BALANCED("BALANCED", "Smooth 30 FPS preview with full core retro look"),
+    QUALITY("QUALITY", "Higher preview precision & richer optical glow"),
+}
+
 enum class AdaptiveQualityTier(
     val label: String,
     val bloomScale: Float,
+    val previewScale: Float,
     val enableMultiTapSoftness: Boolean,
     val enableSecondaryHalation: Boolean,
+    val reducedAnimations: Boolean,
 ) {
-    HIGH("HIGH", 0.5f, true, true),
-    BALANCED("BALANCED", 0.35f, true, true),
-    COMPATIBILITY("COMPAT", 0.25f, false, false),
+    HIGH("QUALITY", 0.5f, 1.0f, true, true, false),
+    BALANCED("BALANCED", 0.35f, 0.85f, true, true, false),
+    COMPATIBILITY("ECO", 0.25f, 0.65f, false, false, true),
+}
+
+enum class OutputQualityOption(
+    val label: String,
+    val shortLabel: String,
+    val verticalTargetPx: Int,
+) {
+    RETRO_NATIVE("RETRO", "RETRO", 0),
+    SD("SD", "VGA", 480),
+    HD("HD", "HD", 720),
+    FHD("FHD", "FHD", 1080),
+    ORIGINAL_CAPTURE("ORIG", "ORIG", -1),
+    ;
+
+    /**
+     * Computes final exported dimensions while preserving aspect ratio (e.g. 4:3 FHD -> 1440x1080,
+     * 16:9 FHD -> 1920x1080) and keeping even values when encoding video.
+     */
+    fun computeOutputDimensions(
+        srcW: Int,
+        srcH: Int,
+        aspectRatio: CameraAspectRatio? = null,
+        simulatedQuality: SimulatedCameraQuality = SimulatedCameraQuality.ORIGINAL,
+        evenAligned: Boolean = false,
+    ): Pair<Int, Int> {
+        val safeW = srcW.coerceAtLeast(1)
+        val safeH = srcH.coerceAtLeast(1)
+        val isPortrait = safeH > safeW
+        val targetRatioWOverH = if (aspectRatio != null) {
+            if (isPortrait) aspectRatio.portraitWidthOverHeight() else aspectRatio.ratioValue
+        } else {
+            safeW.toFloat() / safeH.toFloat()
+        }
+
+        val (rawW, rawH) = when (this) {
+            ORIGINAL_CAPTURE -> safeW to safeH
+            RETRO_NATIVE -> {
+                if (simulatedQuality.isSimulatedLowRes) {
+                    simulatedQuality.computeInternalSize(safeW, safeH)
+                } else {
+                    safeW to safeH
+                }
+            }
+            SD, HD, FHD -> {
+                val baseShort = verticalTargetPx
+                if (isPortrait) {
+                    // For portrait 4:3 (3:4), width=1080 -> height=1440; for 9:16, width=1080 -> height=1920
+                    val h = (baseShort / targetRatioWOverH).toInt().coerceAtLeast(baseShort)
+                    baseShort to h
+                } else {
+                    // For landscape 4:3, height=1080 -> width=1440; for 16:9, height=1080 -> width=1920
+                    val w = (baseShort * targetRatioWOverH).toInt().coerceAtLeast(baseShort)
+                    w to baseShort
+                }
+            }
+        }
+        return if (evenAligned) {
+            ((rawW + 1) and 1.inv()).coerceAtLeast(64) to ((rawH + 1) and 1.inv()).coerceAtLeast(64)
+        } else {
+            rawW.coerceAtLeast(64) to rawH.coerceAtLeast(64)
+        }
+    }
 }
 
 enum class ExportQualityOption(val label: String, val jpegQuality: Int, val maxLongEdgePx: Int) {
@@ -140,6 +211,7 @@ data class AppSettings(
     val defaultPhotoRatio: CameraAspectRatio = CameraAspectRatio.RATIO_4_3,
     val preferredVideoQuality: VideoQualityTier = VideoQualityTier.FHD,
     val audioRecordingEnabled: Boolean = true,
+    val classicAudioMode: ClassicAudioMode = ClassicAudioMode.ORIGINAL,
     val gridMode: GridMode = GridMode.OFF,
     val timerMode: TimerMode = TimerMode.OFF,
     val defaultPresetId: String = "forgotten_98",
@@ -150,4 +222,7 @@ data class AppSettings(
     val captureSoundEnabled: Boolean = true,
     val keepOriginalMedia: Boolean = false,
     val exportQuality: ExportQualityOption = ExportQualityOption.HIGH,
+    val outputQuality: OutputQualityOption = OutputQualityOption.FHD,
+    val defaultSimulatedQuality: SimulatedCameraQuality = SimulatedCameraQuality.ORIGINAL,
+    val performanceProfile: PerformanceProfile = PerformanceProfile.AUTO,
 )
