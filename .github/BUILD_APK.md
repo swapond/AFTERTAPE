@@ -33,7 +33,7 @@ gh run download --name AFTERTAPE-release-apk
 
 ## 2. Local CLI Build
 
-Requires **JDK 17+** (AGP 9.1.1 / Gradle 9.3.1 requirement) and the Android SDK (`ANDROID_SDK_ROOT` / `ANDROID_HOME`):
+Requires **JDK 21+** (required by Robolectric 4.16.1 for Android SDK 36 unit tests; AGP 9.1.1 / Gradle 9.3.1 minimum is JDK 17) and the Android SDK (`ANDROID_SDK_ROOT` / `ANDROID_HOME`):
 
 ```bash
 # Run unit tests and build debug APK
