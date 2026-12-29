@@ -35,24 +35,35 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "17"
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
+        with:
+          packages: "platform-tools"
 
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: "9.3.1"
 
-      - name: Prepare Gradle wrapper
+      - name: Determine Gradle command
+        id: gradle
         run: |
-          if [ -f "./gradlew" ]; then
+          if [ -f "./gradlew" ] && [ -f "./gradle/wrapper/gradle-wrapper.jar" ]; then
             chmod +x ./gradlew
+            echo "cmd=./gradlew" >> "$GITHUB_OUTPUT"
+          elif command -v gradle >/dev/null 2>&1; then
+            echo "cmd=gradle" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::Neither complete Gradle wrapper nor gradle CLI was found."
+            exit 1
           fi
 
       - name: Prepare debug keystore
@@ -74,15 +85,15 @@ jobs:
           fi
 
       - name: Run unit tests
-        run: ./gradlew :app:testDebugUnitTest --stacktrace
+        run: ${{ steps.gradle.outputs.cmd }} :app:testDebugUnitTest --stacktrace
 
       - name: Build Debug APK
         if: ${{ inputs.build_type != 'release' }}
-        run: ./gradlew :app:assembleDebug --stacktrace
+        run: ${{ steps.gradle.outputs.cmd }} :app:assembleDebug --stacktrace
 
       - name: Upload Debug APK
         if: ${{ inputs.build_type != 'release' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: AFTERTAPE-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
@@ -108,11 +119,11 @@ jobs:
         env:
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: ./gradlew :app:assembleRelease --stacktrace
+        run: ${{ steps.gradle.outputs.cmd }} :app:assembleRelease --stacktrace
 
       - name: Upload Release APK
         if: ${{ inputs.build_type == 'release' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: AFTERTAPE-release-apk
           path: app/build/outputs/apk/release/*.apk
