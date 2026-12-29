@@ -167,8 +167,8 @@ object OffscreenPhotoProcessor {
     ): Bitmap {
         val w = input.width
         val h = input.height
-        val eglDisplay: EGLDisplay = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
-        check(eglDisplay != EGL14.EGL_NO_DISPLAY) { "No EGL display" }
+        val eglDisplay: EGLDisplay? = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
+        check(eglDisplay != null && eglDisplay != EGL14.EGL_NO_DISPLAY) { "No EGL display" }
         val version = IntArray(2)
         check(EGL14.eglInitialize(eglDisplay, version, 0, version, 1)) { "EGL init failed" }
 
@@ -207,7 +207,7 @@ object OffscreenPhotoProcessor {
         val texIds = IntArray(2)
         var overlayBmp: Bitmap? = null
         try {
-            EGL14.eglMakeCurrent(eglDisplay, eglSurface, eglSurface, eglContext)
+            check(EGL14.eglMakeCurrent(eglDisplay, eglSurface, eglSurface, eglContext)) { "eglMakeCurrent failed" }
             GLES20.glViewport(0, 0, w, h)
 
             program = ShaderManager.buildProgram(
@@ -260,14 +260,19 @@ object OffscreenPhotoProcessor {
                 useBloomTex = false,
                 useOverlayTex = hasOverlay,
                 qualityTier = qualityTier,
-                flipOverlayY = false,
+                topDownOutput = true,
                 simulatedWidth = simulatedWidth,
                 simulatedHeight = simulatedHeight,
             )
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+            GLES20.glFinish()
 
             val buffer = ByteBuffer.allocateDirect(w * h * 4).order(ByteOrder.nativeOrder())
             GLES20.glReadPixels(0, 0, w, h, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, buffer)
+            check(GLES20.glGetError() == GLES20.GL_NO_ERROR) { "OpenGL error during offscreen readback" }
+            // Fragment shader always emits opaque alpha=1.0; alpha==0 indicates a silent driver/stub failure.
+            val centerAlphaOffset = ((h / 2) * w + (w / 2)) * 4 + 3
+            check(buffer.get(centerAlphaOffset).toInt() and 0xFF != 0) { "Offscreen EGL produced blank frame" }
             buffer.rewind()
             val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
             out.copyPixelsFromBuffer(buffer)
@@ -375,6 +380,17 @@ object OffscreenPhotoProcessor {
                     r += nr
                     g += ng
                     b += nb
+                }
+
+                if (p.lightLeak > 0.005f) {
+                    val nx = x * invW
+                    val waveArg = (nx + sin(ny * 2.4f + 0.6f) * 0.12f)
+                    val leakWave = (1f - (waveArg / 0.45f).coerceIn(0f, 1f))
+                    val leakTop = (1f - (ny / 0.75f).coerceIn(0f, 1f)) * 0.55f
+                    val strength = leakWave * (0.45f + leakTop) * p.lightLeak * 0.28f
+                    r += (0.95f + (0.78f - 0.95f) * ny) * strength
+                    g += (0.36f + (0.28f - 0.36f) * ny) * strength
+                    b += (0.16f + (0.42f - 0.16f) * ny) * strength
                 }
 
                 if (p.vignette > 0.005f) {

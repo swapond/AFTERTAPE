@@ -203,6 +203,7 @@ class Media3AnalogGlEffect(
                         useBloomTex = false,
                         useOverlayTex = false,
                         qualityTier = qualityTier,
+                        topDownOutput = false,
                         simulatedWidth = simW.toFloat(),
                         simulatedHeight = simH.toFloat(),
                     )
@@ -221,7 +222,7 @@ class Media3AnalogGlEffect(
                 GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, overlayTextureId)
                 GLES20.glUniform1i(upscale.uniformLocation("uOverlayTexture"), 2)
                 GLES20.glUniform1f(upscale.uniformLocation("uUseOverlayTex"), if (hasOverlay) 1f else 0f)
-                GLES20.glUniform1f(upscale.uniformLocation("uFlipOverlayY"), 1f)
+                GLES20.glUniform1f(upscale.uniformLocation("uTopDownOutput"), 0f)
                 GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
                 return
             }
@@ -255,6 +256,7 @@ class Media3AnalogGlEffect(
                 useBloomTex = false,
                 useOverlayTex = hasOverlay,
                 qualityTier = qualityTier,
+                topDownOutput = false,
             )
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
         }

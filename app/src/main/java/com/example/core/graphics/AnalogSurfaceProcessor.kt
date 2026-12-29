@@ -15,6 +15,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.util.Log
 import android.view.Surface
+import androidx.camera.core.CameraEffect
 import androidx.camera.core.SurfaceOutput
 import androidx.camera.core.SurfaceProcessor
 import androidx.camera.core.SurfaceRequest
@@ -82,13 +83,18 @@ class AnalogSurfaceProcessor(
     private var fboWidth = 0
     private var fboHeight = 0
 
-    // Single lazily allocated reusable internal retro framebuffer
-    private val retroFboId = IntArray(1)
-    private val retroFboTexId = IntArray(1)
-    private var retroFboW = 0
-    private var retroFboH = 0
-    private var hasHeldRetroFrame = false
-    private var lastSimulatedRenderNs = 0L
+    // Lazily allocated per-SurfaceOutput retro internal framebuffers so PREVIEW and VIDEO_CAPTURE
+    // never inherit each other's mirroring, crop, or resolution during simulated FPS holds.
+    private class RetroTargetState(
+        val fboId: IntArray = IntArray(1),
+        val texId: IntArray = IntArray(1),
+        var width: Int = 0,
+        var height: Int = 0,
+        var hasHeldFrame: Boolean = false,
+        var lastRenderNs: Long = 0L,
+    )
+
+    private val retroStates = HashMap<SurfaceOutput, RetroTargetState>()
 
     private val rawTexMatrix = FloatArray(16)
     private val outputTexMatrix = FloatArray(16)
@@ -106,8 +112,12 @@ class AnalogSurfaceProcessor(
         if (clamped.simulatedQuality != effectParameters.simulatedQuality ||
             clamped.simulatedFps != effectParameters.simulatedFps
         ) {
-            hasHeldRetroFrame = false
-            lastSimulatedRenderNs = 0L
+            glHandler.post {
+                retroStates.values.forEach { state ->
+                    state.hasHeldFrame = false
+                    state.lastRenderNs = 0L
+                }
+            }
         }
         effectParameters = clamped
     }
@@ -291,6 +301,7 @@ class AnalogSurfaceProcessor(
 
     private fun destroyOutputSurface(surfaceOutput: SurfaceOutput) {
         outputSizes.remove(surfaceOutput)
+        releaseRetroState(retroStates.remove(surfaceOutput))
         val eglSurf = outputSurfaces.remove(surfaceOutput) ?: return
         if (eglDisplay != EGL14.EGL_NO_DISPLAY && eglContext != EGL14.EGL_NO_CONTEXT && placeholderSurface != EGL14.EGL_NO_SURFACE) {
             if (EGL14.eglGetCurrentSurface(EGL14.EGL_DRAW) == eglSurf ||
@@ -301,6 +312,20 @@ class AnalogSurfaceProcessor(
         }
         if (eglDisplay != EGL14.EGL_NO_DISPLAY && eglSurf != EGL14.EGL_NO_SURFACE) {
             EGL14.eglDestroySurface(eglDisplay, eglSurf)
+        }
+    }
+
+    private fun releaseRetroState(state: RetroTargetState?) {
+        if (state == null) return
+        if (eglDisplay != EGL14.EGL_NO_DISPLAY && eglContext != EGL14.EGL_NO_CONTEXT) {
+            if (state.fboId[0] != 0) {
+                GLES20.glDeleteFramebuffers(1, state.fboId, 0)
+                state.fboId[0] = 0
+            }
+            if (state.texId[0] != 0) {
+                GLES20.glDeleteTextures(1, state.texId, 0)
+                state.texId[0] = 0
+            }
         }
     }
 
@@ -334,22 +359,23 @@ class AnalogSurfaceProcessor(
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
     }
 
-    private fun ensureRetroFbo(targetW: Int, targetH: Int) {
-        if (targetW <= 0 || targetH <= 0) return
-        if (retroFboId[0] == 0) {
-            GLES20.glGenFramebuffers(1, retroFboId, 0)
-            GLES20.glGenTextures(1, retroFboTexId, 0)
-            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, retroFboTexId[0])
+    private fun ensureRetroFbo(surfaceOutput: SurfaceOutput, targetW: Int, targetH: Int): RetroTargetState {
+        val state = retroStates.getOrPut(surfaceOutput) { RetroTargetState() }
+        if (targetW <= 0 || targetH <= 0) return state
+        if (state.fboId[0] == 0) {
+            GLES20.glGenFramebuffers(1, state.fboId, 0)
+            GLES20.glGenTextures(1, state.texId, 0)
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, state.texId[0])
             GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
             GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
             GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
             GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
         }
-        if (targetW == retroFboW && targetH == retroFboH) return
-        retroFboW = targetW
-        retroFboH = targetH
-        hasHeldRetroFrame = false
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, retroFboTexId[0])
+        if (targetW == state.width && targetH == state.height) return state
+        state.width = targetW
+        state.height = targetH
+        state.hasHeldFrame = false
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, state.texId[0])
         GLES20.glTexImage2D(
             GLES20.GL_TEXTURE_2D,
             0,
@@ -361,15 +387,16 @@ class AnalogSurfaceProcessor(
             GLES20.GL_UNSIGNED_BYTE,
             null,
         )
-        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, retroFboId[0])
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, state.fboId[0])
         GLES20.glFramebufferTexture2D(
             GLES20.GL_FRAMEBUFFER,
             GLES20.GL_COLOR_ATTACHMENT0,
             GLES20.GL_TEXTURE_2D,
-            retroFboTexId[0],
+            state.texId[0],
             0,
         )
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
+        return state
     }
 
     private fun updateOverlayTextureIfNeeded(outW: Int, outH: Int, params: EffectParameters): Boolean {
@@ -421,6 +448,11 @@ class AnalogSurfaceProcessor(
 
                 surfaceOutput.updateTransformMatrix(outputTexMatrix, rawTexMatrix)
 
+                // ViewfinderGuideOverlay renders live frame/timestamp guides in Compose on PREVIEW;
+                // burn overlays in GL strictly for VIDEO_CAPTURE to prevent double overlapping guides.
+                val shouldBurnOverlay = !isEffectOriginal &&
+                    (surfaceOutput.targets and CameraEffect.VIDEO_CAPTURE) != 0
+
                 val useRetroFbo = !isEffectOriginal &&
                     (params.simulatedQuality.isSimulatedLowRes || params.simulatedFps > 0)
 
@@ -432,17 +464,17 @@ class AnalogSurfaceProcessor(
                         (((w * s).toInt() + 1) and 1.inv()).coerceAtLeast(64) to
                             (((h * s).toInt() + 1) and 1.inv()).coerceAtLeast(64)
                     }
-                    ensureRetroFbo(simW, simH)
+                    val retroState = ensureRetroFbo(surfaceOutput, simW, simH)
 
                     val minIntervalNs = if (params.simulatedFps > 0) 1_000_000_000L / params.simulatedFps else 0L
-                    val shouldUpdate = !hasHeldRetroFrame ||
+                    val shouldUpdate = !retroState.hasHeldFrame ||
                         minIntervalNs == 0L ||
-                        (renderStartNs - lastSimulatedRenderNs) >= minIntervalNs
+                        (renderStartNs - retroState.lastRenderNs) >= minIntervalNs
 
                     if (shouldUpdate) {
-                        lastSimulatedRenderNs = renderStartNs
-                        hasHeldRetroFrame = true
-                        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, retroFboId[0])
+                        retroState.lastRenderNs = renderStartNs
+                        retroState.hasHeldFrame = true
+                        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, retroState.fboId[0])
                         GLES20.glViewport(0, 0, simW, simH)
                         main.use()
                         ShaderManager.bindQuad(main)
@@ -460,6 +492,7 @@ class AnalogSurfaceProcessor(
                             useBloomTex = false,
                             useOverlayTex = false,
                             qualityTier = tier,
+                            topDownOutput = false,
                             simulatedWidth = simW.toFloat(),
                             simulatedHeight = simH.toFloat(),
                         )
@@ -472,17 +505,17 @@ class AnalogSurfaceProcessor(
                         continue
                     }
                     GLES20.glViewport(0, 0, w, h)
-                    val useOverlay = updateOverlayTextureIfNeeded(w, h, params)
+                    val useOverlay = shouldBurnOverlay && updateOverlayTextureIfNeeded(w, h, params)
                     upscale.use()
                     ShaderManager.bindQuad(upscale)
                     GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
-                    GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, retroFboTexId[0])
+                    GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, retroState.texId[0])
                     GLES20.glUniform1i(upscale.uniformLocation("uTexture"), 0)
                     GLES20.glActiveTexture(GLES20.GL_TEXTURE2)
                     GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, overlayTextureId)
                     GLES20.glUniform1i(upscale.uniformLocation("uOverlayTexture"), 2)
                     GLES20.glUniform1f(upscale.uniformLocation("uUseOverlayTex"), if (useOverlay) 1f else 0f)
-                    GLES20.glUniform1f(upscale.uniformLocation("uFlipOverlayY"), 1f)
+                    GLES20.glUniform1f(upscale.uniformLocation("uTopDownOutput"), 0f)
                     GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
                     EGLExt.eglPresentationTimeANDROID(eglDisplay, eglSurf, surfaceTexture.timestamp)
                     if (!EGL14.eglSwapBuffers(eglDisplay, eglSurf)) {
@@ -544,7 +577,7 @@ class AnalogSurfaceProcessor(
                 }
                 GLES20.glViewport(0, 0, w, h)
 
-                val useOverlay = if (isEffectOriginal) false else updateOverlayTextureIfNeeded(w, h, params)
+                val useOverlay = shouldBurnOverlay && updateOverlayTextureIfNeeded(w, h, params)
 
                 main.use()
                 ShaderManager.bindQuad(main)
@@ -571,6 +604,7 @@ class AnalogSurfaceProcessor(
                     useBloomTex = useBloom,
                     useOverlayTex = useOverlay,
                     qualityTier = tier,
+                    topDownOutput = false,
                 )
                 GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
                 EGLExt.eglPresentationTimeANDROID(eglDisplay, eglSurf, surfaceTexture.timestamp)
@@ -622,14 +656,8 @@ class AnalogSurfaceProcessor(
             if (eglDisplay != EGL14.EGL_NO_DISPLAY) {
                 GLES20.glDeleteFramebuffers(2, fboIds, 0)
                 GLES20.glDeleteTextures(2, fboTexIds, 0)
-                if (retroFboId[0] != 0) {
-                    GLES20.glDeleteFramebuffers(1, retroFboId, 0)
-                    retroFboId[0] = 0
-                }
-                if (retroFboTexId[0] != 0) {
-                    GLES20.glDeleteTextures(1, retroFboTexId, 0)
-                    retroFboTexId[0] = 0
-                }
+                retroStates.values.forEach { releaseRetroState(it) }
+                retroStates.clear()
                 if (overlayTextureId != 0) GLES20.glDeleteTextures(1, intArrayOf(overlayTextureId), 0)
                 inputTexIds.values.forEach { texId ->
                     if (texId != 0) GLES20.glDeleteTextures(1, intArrayOf(texId), 0)

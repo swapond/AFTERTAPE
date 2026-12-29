@@ -11,8 +11,10 @@ object AnalogShaders {
         attribute vec2 aTexCoord;
         uniform mat4 uTexMatrix;
         varying vec2 vTexCoord;
+        varying vec2 vScreenCoord;
         void main() {
             gl_Position = aPosition;
+            vScreenCoord = aTexCoord;
             vec4 tc = uTexMatrix * vec4(aTexCoord, 0.0, 1.0);
             vTexCoord = tc.xy;
         }
@@ -97,6 +99,8 @@ object AnalogShaders {
         }
         appendLine("precision highp float;")
         appendLine("varying vec2 vTexCoord;")
+        appendLine("varying vec2 vScreenCoord;")
+        appendLine("uniform mat4 uTexMatrix;")
         appendLine(if (isExternalOes) "uniform samplerExternalOES uTexture;" else "uniform sampler2D uTexture;")
         appendLine("uniform sampler2D uBloomTexture;")
         appendLine("uniform sampler2D uOverlayTexture;")
@@ -125,7 +129,7 @@ object AnalogShaders {
         appendLine("uniform float uTapeDistortion;")
         appendLine("uniform float uFlicker;")
         appendLine("uniform float uLightLeak;")
-        appendLine("uniform float uFlipOverlayY;")
+        appendLine("uniform float uTopDownOutput;") // 0.0 = GL bottom-up (CameraX/Media3), 1.0 = top-down (Bitmap pbuffer)
         appendLine("uniform float uQualityMode;") // 1.0 HIGH, 0.5 BALANCED, 0.0 COMPAT
         // Classic Mobile camera simulation uniforms
         appendLine("uniform vec2 uSimulatedRes;")
@@ -150,60 +154,67 @@ object AnalogShaders {
                 return fract(p);
             }
 
-            vec3 sampleSource(vec2 uv) {
-                return texture2D(uTexture, clamp(uv, 0.001, 0.999)).rgb;
+            vec2 toSourceUv(vec2 screenUv) {
+                vec2 clampedScreen = clamp(screenUv, 0.001, 0.999);
+                return clamp((uTexMatrix * vec4(clampedScreen, 0.0, 1.0)).xy, 0.001, 0.999);
+            }
+
+            vec3 sampleSourceAtScreen(vec2 screenUv) {
+                return texture2D(uTexture, toSourceUv(screenUv)).rgb;
             }
 
             void main() {
-                vec2 uv = vTexCoord;
+                vec2 screenUv = vScreenCoord;
+                // Canonical top-down display space: (0,0) = TOP-LEFT, (1,1) = BOTTOM-RIGHT
+                vec2 displayUv = vec2(screenUv.x, mix(1.0 - screenUv.y, screenUv.y, uTopDownOutput));
+                vec3 original = texture2D(uTexture, clamp(vTexCoord, 0.001, 0.999)).rgb;
                 if (uBypass > 0.5) {
-                    gl_FragColor = vec4(sampleSource(uv), 1.0);
+                    gl_FragColor = vec4(original, 1.0);
                     return;
                 }
 
-                vec3 original = sampleSource(uv);
-                vec2 sampleUv = uv;
+                vec2 sampleScreenUv = screenUv;
 
-                // 1. Subtle gate weave & VHS tracking jitter
+                // 1. Subtle gate weave & VHS tracking jitter (always horizontal in display space)
                 float frameSeed = floor(uTime * 24.0);
                 if (uFlicker > 0.005) {
                     float weaveX = (hash11(frameSeed * 1.13) - 0.5) * 0.0028 * uFlicker;
                     float weaveY = (hash11(frameSeed * 2.41) - 0.5) * 0.0036 * uFlicker;
-                    sampleUv += vec2(weaveX, weaveY);
+                    sampleScreenUv += vec2(weaveX, weaveY);
                 }
 
                 float trackingBand = 0.0;
                 if (uTapeDistortion > 0.005) {
-                    float wave = sin(uv.y * 55.0 + uTime * 7.5) * 0.0012;
+                    float wave = sin(displayUv.y * 55.0 + uTime * 7.5) * 0.0012;
                     float bandCenter = fract(uTime * 0.11);
-                    trackingBand = smoothstep(0.06, 0.0, abs(uv.y - bandCenter));
-                    float bandShift = (hash11(floor(uv.y * 90.0) + frameSeed) - 0.5) * 0.016 * trackingBand;
-                    float jitter = (hash11(floor(uv.y * 180.0) + frameSeed * 3.1) - 0.5) * 0.0035;
-                    sampleUv.x += (wave + bandShift + jitter) * uTapeDistortion;
+                    trackingBand = smoothstep(0.06, 0.0, abs(displayUv.y - bandCenter));
+                    float bandShift = (hash11(floor(displayUv.y * 90.0) + frameSeed) - 0.5) * 0.016 * trackingBand;
+                    float jitter = (hash11(floor(displayUv.y * 180.0) + frameSeed * 3.1) - 0.5) * 0.0035;
+                    sampleScreenUv.x += (wave + bandShift + jitter) * uTapeDistortion;
                 }
 
-                // 2. Lateral chromatic aberration (stronger toward edges)
-                vec2 centered = uv - vec2(0.5);
+                // 2. Lateral chromatic aberration (centered on output frame, stronger toward edges)
+                vec2 centered = displayUv - vec2(0.5);
                 float edgeDist = length(centered);
                 vec3 color;
                 if (uChromaticAberration > 0.005) {
-                    vec2 caOffset = centered * (0.008 * uChromaticAberration * (0.35 + edgeDist * 1.2));
-                    float r = sampleSource(sampleUv + caOffset).r;
-                    float g = sampleSource(sampleUv).g;
-                    float b = sampleSource(sampleUv - caOffset).b;
+                    vec2 caOffset = (screenUv - vec2(0.5)) * (0.008 * uChromaticAberration * (0.35 + edgeDist * 1.2));
+                    float r = sampleSourceAtScreen(sampleScreenUv + caOffset).r;
+                    float g = sampleSourceAtScreen(sampleScreenUv).g;
+                    float b = sampleSourceAtScreen(sampleScreenUv - caOffset).b;
                     color = vec3(r, g, b);
                 } else {
-                    color = sampleSource(sampleUv);
+                    color = sampleSourceAtScreen(sampleScreenUv);
                 }
 
                 // 3. Optical softness (edge-weighted multi-tap diffusion) or early-digital unsharp edge halo
                 if ((uSoftness > 0.005 && uQualityMode > 0.2) || uOversharpen > 0.005) {
                     vec2 stepPx = uTexelSize * (1.2 + uSoftness * 2.8);
                     vec3 blur = (
-                        sampleSource(sampleUv + vec2(stepPx.x, 0.0)) +
-                        sampleSource(sampleUv - vec2(stepPx.x, 0.0)) +
-                        sampleSource(sampleUv + vec2(0.0, stepPx.y)) +
-                        sampleSource(sampleUv - vec2(0.0, stepPx.y))
+                        sampleSourceAtScreen(sampleScreenUv + vec2(stepPx.x, 0.0)) +
+                        sampleSourceAtScreen(sampleScreenUv - vec2(stepPx.x, 0.0)) +
+                        sampleSourceAtScreen(sampleScreenUv + vec2(0.0, stepPx.y)) +
+                        sampleSourceAtScreen(sampleScreenUv - vec2(0.0, stepPx.y))
                     ) * 0.25;
                     if (uSoftness > 0.005 && uQualityMode > 0.2) {
                         float edgeWeight = mix(0.45, 1.0, smoothstep(0.15, 0.65, edgeDist));
@@ -216,11 +227,11 @@ object AnalogShaders {
                     }
                 }
 
-                // 3b. Purple fringing along high-contrast highlight edges (cheap plastic lens optics)
+                // 3b. Purple fringing along high-contrast horizontal highlight edges (cheap plastic lens optics)
                 if (uPurpleFringing > 0.005) {
                     vec2 pfStep = uTexelSize * 2.0;
-                    float lL = dot(sampleSource(sampleUv - vec2(pfStep.x, 0.0)), vec3(0.299, 0.587, 0.114));
-                    float lR = dot(sampleSource(sampleUv + vec2(pfStep.x, 0.0)), vec3(0.299, 0.587, 0.114));
+                    float lL = dot(sampleSourceAtScreen(sampleScreenUv - vec2(pfStep.x, 0.0)), vec3(0.299, 0.587, 0.114));
+                    float lR = dot(sampleSourceAtScreen(sampleScreenUv + vec2(pfStep.x, 0.0)), vec3(0.299, 0.587, 0.114));
                     float lC = dot(color, vec3(0.299, 0.587, 0.114));
                     float hiEdge = abs(lL - lR) * smoothstep(0.55, 0.92, max(lL, max(lR, lC)));
                     color += vec3(0.52, -0.10, 0.78) * (hiEdge * uPurpleFringing * 0.55 * (0.4 + edgeDist));
@@ -229,8 +240,8 @@ object AnalogShaders {
                 // 3c. Horizontal 4:2:0 / 4:1:1 chroma bleed (classic mobile video / sensor smear)
                 if (uChromaBleed > 0.005) {
                     float cShift = (0.0035 + 0.0085 * uChromaBleed);
-                    vec3 c1 = sampleSource(sampleUv - vec2(cShift, 0.0));
-                    vec3 c2 = sampleSource(sampleUv + vec2(cShift * 0.65, 0.0));
+                    vec3 c1 = sampleSourceAtScreen(sampleScreenUv - vec2(cShift, 0.0));
+                    vec3 c2 = sampleSourceAtScreen(sampleScreenUv + vec2(cShift * 0.65, 0.0));
                     vec3 avgC = mix(c1, c2, 0.42);
                     float origL = dot(color, vec3(0.299, 0.587, 0.114));
                     float avgL = dot(avgC, vec3(0.299, 0.587, 0.114));
@@ -238,15 +249,19 @@ object AnalogShaders {
                     color = mix(color, smeared, uChromaBleed * 0.65);
                 }
 
-                // 3d. DCT-style 8x8 macroblock quantization & subtle boundary mismatch (no crude pixelation)
+                // 3d. DCT-style 8x8 macroblock quantization & subtle boundary mismatch (display-aligned)
                 if (uJpegArtifacts > 0.005) {
                     vec2 simRes = (uSimulatedRes.x > 8.0 && uSimulatedRes.y > 8.0) ? uSimulatedRes : vec2(640.0, 480.0);
                     vec2 blockGrid = max(simRes / 8.0, vec2(16.0, 12.0));
-                    vec2 bCoord = uv * blockGrid;
+                    vec2 bCoord = displayUv * blockGrid;
                     vec2 bCell = floor(bCoord);
                     vec2 bLocal = fract(bCoord);
-                    vec2 bCenterUv = (bCell + vec2(0.5)) / blockGrid;
-                    vec3 bCenter = sampleSource(bCenterUv);
+                    vec2 bCenterDisplayUv = (bCell + vec2(0.5)) / blockGrid;
+                    vec2 bCenterScreenUv = vec2(
+                        bCenterDisplayUv.x,
+                        mix(1.0 - bCenterDisplayUv.y, bCenterDisplayUv.y, uTopDownOutput)
+                    );
+                    vec3 bCenter = sampleSourceAtScreen(bCenterScreenUv);
                     float centerLuma = dot(bCenter, vec3(0.299, 0.587, 0.114));
                     float pixLuma = dot(color, vec3(0.299, 0.587, 0.114));
                     // Stronger chroma compression inside each 8x8 macroblock than luminance
@@ -261,21 +276,21 @@ object AnalogShaders {
                     color += (centerLuma - pixLuma) * seam * uJpegArtifacts * 0.20 + vec3(blockNoise * seam);
                 }
 
-                // 4. VHS chroma bleeding & scanlines
+                // 4. VHS horizontal chroma bleeding & horizontal scanlines
                 if (uTapeDistortion > 0.005) {
                     float bleedShift = (0.004 + 0.009 * uTapeDistortion);
-                    vec3 cLeft = sampleSource(sampleUv - vec2(bleedShift, 0.0));
-                    vec3 cLeft2 = sampleSource(sampleUv - vec2(bleedShift * 1.8, 0.0));
+                    vec3 cLeft = sampleSourceAtScreen(sampleScreenUv - vec2(bleedShift, 0.0));
+                    vec3 cLeft2 = sampleSourceAtScreen(sampleScreenUv - vec2(bleedShift * 1.8, 0.0));
                     float origLuma = dot(color, vec3(0.299, 0.587, 0.114));
                     vec3 bleedAvg = mix(cLeft, cLeft2, 0.45);
                     vec3 chroma = bleedAvg - dot(bleedAvg, vec3(0.299, 0.587, 0.114));
                     color = mix(color, vec3(origLuma) + chroma * 1.08, uTapeDistortion * 0.65);
 
-                    float scan = sin(uv.y * 540.0) * 0.5 + 0.5;
+                    float scan = sin(displayUv.y * 540.0) * 0.5 + 0.5;
                     color *= 1.0 - (0.09 * uTapeDistortion * (1.0 - scan));
 
                     // Occasional subtle horizontal dropout line
-                    float dropoutSeed = hash11(floor(uv.y * 220.0) + frameSeed * 7.7);
+                    float dropoutSeed = hash11(floor(displayUv.y * 220.0) + frameSeed * 7.7);
                     float dropout = step(0.9985 - uTapeDistortion * 0.0022, dropoutSeed) * trackingBand;
                     color = mix(color, vec3(0.75, 0.72, 0.68), dropout * 0.35 * uTapeDistortion);
                 }
@@ -323,16 +338,16 @@ object AnalogShaders {
                     color = mix(color, monoTone, uMonochrome);
                 }
 
-                // 8. Bloom + localized halation (from reduced-res FBO when available, else inline)
+                // 8. Bloom + localized halation (uBloomTexture is always stored in output screenUv space)
                 if (uUseBloomTex > 0.5) {
-                    vec3 glow = texture2D(uBloomTexture, clamp(uv, 0.0, 1.0)).rgb;
+                    vec3 glow = texture2D(uBloomTexture, clamp(screenUv, 0.0, 1.0)).rgb;
                     color = 1.0 - (1.0 - clamp(color, 0.0, 1.0)) * (1.0 - clamp(glow, 0.0, 1.0));
                 } else if (uBloom > 0.005 || uHalation > 0.005) {
                     vec2 bStep = uTexelSize * 5.0;
-                    vec3 s1 = sampleSource(sampleUv + vec2(bStep.x, bStep.y));
-                    vec3 s2 = sampleSource(sampleUv + vec2(-bStep.x, bStep.y));
-                    vec3 s3 = sampleSource(sampleUv + vec2(bStep.x, -bStep.y));
-                    vec3 s4 = sampleSource(sampleUv + vec2(-bStep.x, -bStep.y));
+                    vec3 s1 = sampleSourceAtScreen(sampleScreenUv + vec2(bStep.x, bStep.y));
+                    vec3 s2 = sampleSourceAtScreen(sampleScreenUv + vec2(-bStep.x, bStep.y));
+                    vec3 s3 = sampleSourceAtScreen(sampleScreenUv + vec2(bStep.x, -bStep.y));
+                    vec3 s4 = sampleSourceAtScreen(sampleScreenUv + vec2(-bStep.x, -bStep.y));
                     vec3 nb = (s1 + s2 + s3 + s4) * 0.25;
                     float nbLuma = dot(nb, vec3(0.2126, 0.7152, 0.0722));
                     float bMask = smoothstep(0.56, 0.95, nbLuma);
@@ -371,7 +386,7 @@ object AnalogShaders {
                 if (uLowLightNoise > 0.005) {
                     // Blotchy green/purple shadow chroma noise typical of 2000s small-sensor phones
                     float darkMask = 1.0 - smoothstep(0.02, 0.50, luma);
-                    vec2 blotchCoord = floor(uv * 110.0) + vec2(frameSeed * 13.7, frameSeed * 29.3);
+                    vec2 blotchCoord = floor(displayUv * 110.0) + vec2(frameSeed * 13.7, frameSeed * 29.3);
                     float blotch = hash12(blotchCoord) - 0.5;
                     vec2 fineCoord = floor(gl_FragCoord.xy * 0.85) + vec2(frameSeed * 53.1, frameSeed * 11.7);
                     float nf = hash12(fineCoord) - 0.5;
@@ -379,15 +394,15 @@ object AnalogShaders {
                     color += (tintShift * abs(blotch) * 0.9 + vec3(nf * 0.10)) * (uLowLightNoise * darkMask);
                 }
 
-                // 11. Subtle expired-film light leak along left/top edge
+                // 11. Subtle expired-film light leak along canonical LEFT/TOP display edges
                 if (uLightLeak > 0.005) {
-                    float leakWave = smoothstep(0.45, 0.0, uv.x + sin(uv.y * 2.4 + 0.6) * 0.12);
-                    float leakTop = smoothstep(0.75, 0.0, uv.y) * 0.55;
-                    vec3 leakColor = mix(vec3(0.95, 0.36, 0.16), vec3(0.78, 0.28, 0.42), uv.y);
+                    float leakWave = smoothstep(0.45, 0.0, displayUv.x + sin(displayUv.y * 2.4 + 0.6) * 0.12);
+                    float leakTop = smoothstep(0.75, 0.0, displayUv.y) * 0.55;
+                    vec3 leakColor = mix(vec3(0.95, 0.36, 0.16), vec3(0.78, 0.28, 0.42), displayUv.y);
                     color += leakColor * (leakWave * (0.45 + leakTop) * uLightLeak * 0.28);
                 }
 
-                // 12. Optical vignette
+                // 12. Optical vignette (centered on output frame)
                 if (uVignette > 0.005) {
                     float vig = smoothstep(0.28, 0.92, edgeDist);
                     color *= 1.0 - vig * uVignette * 0.58;
@@ -396,10 +411,9 @@ object AnalogShaders {
                 // Overall preset intensity blend
                 vec3 finalColor = mix(original, clamp(color, 0.0, 1.0), clamp(uIntensity, 0.0, 1.0));
 
-                // 13. Optional timestamp & frame border overlay
+                // 13. Optional timestamp & frame border overlay (always canonical top-down, un-mirrored)
                 if (uUseOverlayTex > 0.5) {
-                    float oy = mix(uv.y, 1.0 - uv.y, uFlipOverlayY);
-                    vec4 ov = texture2D(uOverlayTexture, vec2(uv.x, oy));
+                    vec4 ov = texture2D(uOverlayTexture, clamp(displayUv, 0.0, 1.0));
                     finalColor = mix(finalColor, ov.rgb, ov.a);
                 }
 
@@ -411,7 +425,7 @@ object AnalogShaders {
 
     /**
      * Lightweight blit/composite shader used to bilinearly upscale the internal retro framebuffer
-     * to the final output resolution and draw crisp overlays strictly POST-SCALE.
+     * to the final output resolution and draw crisp overlays strictly POST-SCALE in display space.
      */
     val UPSCALE_COMPOSITE_FRAGMENT_SHADER: String = """
         precision mediump float;
@@ -419,12 +433,12 @@ object AnalogShaders {
         uniform sampler2D uTexture;
         uniform sampler2D uOverlayTexture;
         uniform float uUseOverlayTex;
-        uniform float uFlipOverlayY;
+        uniform float uTopDownOutput;
         void main() {
             vec3 color = texture2D(uTexture, clamp(vTexCoord, 0.0, 1.0)).rgb;
             if (uUseOverlayTex > 0.5) {
-                float oy = mix(vTexCoord.y, 1.0 - vTexCoord.y, uFlipOverlayY);
-                vec4 ov = texture2D(uOverlayTexture, vec2(vTexCoord.x, oy));
+                vec2 displayUv = vec2(vTexCoord.x, mix(1.0 - vTexCoord.y, vTexCoord.y, uTopDownOutput));
+                vec4 ov = texture2D(uOverlayTexture, clamp(displayUv, 0.0, 1.0));
                 color = mix(color, ov.rgb, ov.a);
             }
             gl_FragColor = vec4(color, 1.0);

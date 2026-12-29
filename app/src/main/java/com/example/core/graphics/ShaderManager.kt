@@ -127,7 +127,7 @@ object ShaderManager {
         useBloomTex: Boolean,
         useOverlayTex: Boolean,
         qualityTier: AdaptiveQualityTier,
-        flipOverlayY: Boolean = true,
+        topDownOutput: Boolean = false,
         simulatedWidth: Float = 0f,
         simulatedHeight: Float = 0f,
     ) {
@@ -137,7 +137,7 @@ object ShaderManager {
         GLES20.glUniform1f(program.uniformLocation("uBypass"), if (bypass) 1f else 0f)
         GLES20.glUniform1f(program.uniformLocation("uUseBloomTex"), if (useBloomTex) 1f else 0f)
         GLES20.glUniform1f(program.uniformLocation("uUseOverlayTex"), if (useOverlayTex) 1f else 0f)
-        GLES20.glUniform1f(program.uniformLocation("uFlipOverlayY"), if (flipOverlayY) 1f else 0f)
+        GLES20.glUniform1f(program.uniformLocation("uTopDownOutput"), if (topDownOutput) 1f else 0f)
         GLES20.glUniform1f(program.uniformLocation("uIntensity"), p.intensity)
         GLES20.glUniform1f(program.uniformLocation("uFade"), p.fade)
         GLES20.glUniform1f(program.uniformLocation("uContrast"), p.contrast)

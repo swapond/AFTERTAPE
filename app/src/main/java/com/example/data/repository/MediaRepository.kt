@@ -10,6 +10,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import androidx.exifinterface.media.ExifInterface
+import com.example.core.graphics.CoordinateSpace
 import com.example.core.model.MediaItemRecord
 import com.example.data.local.AftertapeDao
 import com.example.data.local.MediaMetaEntity
@@ -335,7 +337,17 @@ class MediaRepository(
                     inSampleSize = sample
                     inPreferredConfig = Bitmap.Config.ARGB_8888
                 }
-                openUriOrFile(uri)?.use { BitmapFactory.decodeStream(it, null, decodeOpts) }
+                val rawBitmap = openUriOrFile(uri)?.use { BitmapFactory.decodeStream(it, null, decodeOpts) }
+                    ?: return@runCatching null
+                val exifOrientation = runCatching {
+                    openUriOrFile(uri)?.use { stream ->
+                        ExifInterface(stream).getAttributeInt(
+                            ExifInterface.TAG_ORIENTATION,
+                            ExifInterface.ORIENTATION_NORMAL,
+                        )
+                    } ?: ExifInterface.ORIENTATION_NORMAL
+                }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+                CoordinateSpace.applyExifOrientation(rawBitmap, exifOrientation, recycleSource = true)
             }.getOrNull()
         }
 
